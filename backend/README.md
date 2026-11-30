@@ -5,7 +5,7 @@ The Go API. Gates run from the repository root: `make check`.
 ## Postgres for tests and local runs
 
 ```bash
-docker run -d --name ts-pg -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:17
+docker run -d --name ts-pg -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:19
 export TEST_DATABASE_URL="postgres://postgres:postgres@localhost:$(docker port ts-pg 5432/tcp | sed -n 's/.*:\([0-9][0-9]*\)$/\1/p' | head -n1)/postgres?sslmode=disable"
 ```
 

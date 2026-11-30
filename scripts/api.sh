@@ -20,7 +20,7 @@ if docker container inspect ts-pg >/dev/null 2>&1; then
   fi
 else
   docker run -d --name ts-pg -e POSTGRES_PASSWORD=postgres \
-    -p "${TS_PG_PORT:-55432}:5432" postgres:17 >/dev/null
+    -p "${TS_PG_PORT:-55432}:5432" postgres:19 >/dev/null
 fi
 # Over TCP: during its first start the image runs a temporary server on
 # the socket only, then restarts; the API's single ping must not land
