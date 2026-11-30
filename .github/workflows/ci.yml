@@ -49,13 +49,23 @@ jobs:
   check:
     needs: [affected]
     runs-on: ubuntu-latest
-    # Postgres for the backend's integration tests (dbtest).
+    # Postgres for the backend's integration tests (dbtest): the major
+    # production runs, which every target uses, and the next one, on which
+    # the backend's Go tests run a second time.
     services:
       postgres:
         image: postgres:17
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+      postgres19:
+        image: postgres:19
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5433:5432"]
         options: >-
           --health-cmd pg_isready --health-interval 5s
           --health-timeout 5s --health-retries 10
@@ -71,6 +81,13 @@ jobs:
         with:
           channel: stable
           flutter-version: 3.47.6
+      # Before the gate, which stays the job's last step: the same Go tests
+      # of the backend, on the newer Postgres.
+      - name: Backend tests on Postgres 19
+        if: github.event_name != 'pull_request' || contains(needs.affected.outputs.go, 'backend/')
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5433/postgres?sslmode=disable
+        run: make go-test GO_MODULES=backend/
       - name: Check
         env:
           GO: ${{ needs.affected.outputs.go }}
@@ -138,11 +155,6 @@ jobs:
         run: |
           result="$(sh scripts/publish-image.sh reuse "$COMPONENT" "$REVISION")"
           echo "result=$result" >> "$GITHUB_OUTPUT"
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        if: env.RUN == 'true' && matrix.component == 'web' && steps.reuse.outputs.result != 'reused'
-        with:
-          channel: stable
-          flutter-version: 3.47.6
       - name: Build
         if: env.RUN == 'true' && steps.reuse.outputs.result != 'reused'
         run: sh scripts/publish-image.sh build "$COMPONENT" "$REVISION"
@@ -249,3 +261,45 @@ jobs:
       # Leave out the components whose image the environment already runs.
       changed-only: true
     secrets: inherit
+
+  # Staging runs on a platform that builds, checks and publishes each image
+  # itself, through its reusable workflow, and then deploys it and reports
+  # the result. A push to stg calls it once per service, after the whole gate.
+  # It publishes under its own tag: the bare commit SHA is the tag the images
+  # job publishes and the production deploy resolves. The deploy is asked for
+  # only while PLATFORM_DEPLOY_STG is "true"; off, the push still builds,
+  # checks and publishes. The if has the shape of the deploy job's, for the
+  # same reason.
+  platform:
+    needs: [ci-ok]
+    if: ${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'stg' }}
+    strategy:
+      # One service failing never cancels the others.
+      fail-fast: false
+      matrix:
+        include:
+          - component: api
+            context: backend
+          - component: web
+            context: app
+          - component: site
+            context: site
+    permissions:
+      contents: read
+      packages: write
+      # The called workflow reads its own commit to fetch its scripts.
+      id-token: write
+    # v1.0.1
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/build-image.yml@75a1aa729d4d4bef56abb7d7d973e03a476c4f90
+    with:
+      context: ${{ matrix.context }}
+      image: ghcr.io/c4u-tech/telinhasegura-${{ matrix.component }}
+      tag: stg-${{ github.sha }}
+      build_args: VERSION=${{ github.sha }}
+      service: telinhasegura-${{ matrix.component }}
+      env: stg
+      state_repository: ${{ vars.DEPLOY_STATE_REPOSITORY }}
+      deploy: ${{ vars.PLATFORM_DEPLOY_STG == 'true' }}
+      deploy_request_app_client_id: ${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}
+    secrets:
+      deploy_request_app_private_key: ${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}

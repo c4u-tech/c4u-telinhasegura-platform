@@ -65,6 +65,7 @@ func TestLoadAppliesDefaultsAndSplitsOrigins(t *testing.T) {
 		SweepInterval:                     time.Hour,
 		PackMaxDuration:                   20 * time.Minute,
 		PackRowSize:                       6,
+		MigrateOnBoot:                     true,
 		MailAllowed:                       noMailAllowlist(t),
 		MailPollInterval:                  5 * time.Second,
 		LegalGraceUntil:                   time.Date(2026, 11, 26, 3, 0, 0, 0, time.UTC),
@@ -365,6 +366,71 @@ func TestLoadReadsTrustedProxies(t *testing.T) {
 	}
 }
 
+// A platform names the setting TRUSTED_PROXY. Both names are read; set to
+// different lists, one of them is a leftover, and guessing which would leave
+// the API trusting the wrong peers.
+func TestLoadReadsTrustedProxyUnderEitherName(t *testing.T) {
+	with := func(kv ...string) map[string]string {
+		m := map[string]string{"DATABASE_URL": "x", "APP_BASE_URL": "y"}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return m
+	}
+	want := []netip.Prefix{netip.MustParsePrefix("10.10.10.10/32"), netip.MustParsePrefix("10.42.0.0/16")}
+	c, err := config.Load(env(with("TRUSTED_PROXY", "10.10.10.10,10.42.0.0/16")))
+	if err != nil || !slices.Equal(c.TrustedProxies, want) {
+		t.Fatalf("TRUSTED_PROXY alone: %v %v, want %v", c.TrustedProxies, err, want)
+	}
+	c, err = config.Load(env(with("TRUSTED_PROXY", "10.10.10.10,10.42.0.0/16", "TRUSTED_PROXIES", " 10.10.10.10 , 10.42.0.0/16")))
+	if err != nil || !slices.Equal(c.TrustedProxies, want) {
+		t.Fatalf("both, the same list: %v %v, want %v", c.TrustedProxies, err, want)
+	}
+	_, err = config.Load(env(with("TRUSTED_PROXY", "10.10.10.10", "TRUSTED_PROXIES", "10.0.0.0/8")))
+	if err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXY ") || !strings.Contains(err.Error(), "TRUSTED_PROXIES") {
+		t.Fatalf("both, different lists: %v, want an error naming the two settings", err)
+	}
+	_, err = config.Load(env(with("TRUSTED_PROXY", "proxy.local")))
+	if err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXY:") || !strings.Contains(err.Error(), "proxy.local") {
+		t.Fatalf("bad entry: %v, want an error naming the setting and the entry", err)
+	}
+}
+
+// HTTP_ADDR wins; a platform that gives only PORT is listened on it.
+func TestListenAddr(t *testing.T) {
+	get := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	for _, tc := range []struct {
+		env  map[string]string
+		want string
+	}{
+		{nil, ":8080"},
+		{map[string]string{"PORT": "9000"}, ":9000"},
+		{map[string]string{"HTTP_ADDR": ":7000", "PORT": "9000"}, ":7000"},
+		{map[string]string{"HTTP_ADDR": "127.0.0.1:7000"}, "127.0.0.1:7000"},
+	} {
+		if got, err := config.ListenAddr(get(tc.env)); err != nil || got != tc.want {
+			t.Errorf("%v: %q %v, want %q", tc.env, got, err, tc.want)
+		}
+	}
+	for _, port := range []string{"abc", "0", "70000", "-1", "80 80", "8080/tcp"} {
+		_, err := config.ListenAddr(get(map[string]string{"PORT": port}))
+		if err == nil || !strings.Contains(err.Error(), "PORT") {
+			t.Errorf("PORT=%q: %v, want an error naming PORT", port, err)
+		}
+	}
+	// HTTP_ADDR set, a bad PORT is not read.
+	if got, err := config.ListenAddr(get(map[string]string{"HTTP_ADDR": ":7000", "PORT": "abc"})); err != nil || got != ":7000" {
+		t.Errorf("HTTP_ADDR with a bad PORT: %q %v", got, err)
+	}
+	c, err := config.Load(env(map[string]string{"DATABASE_URL": "x", "APP_BASE_URL": "y", "PORT": "9000"}))
+	if err != nil || c.Addr != ":9000" {
+		t.Fatalf("Load with PORT: %q %v", c.Addr, err)
+	}
+	if _, err = config.Load(env(map[string]string{"DATABASE_URL": "x", "APP_BASE_URL": "y", "PORT": "abc"})); err == nil {
+		t.Fatal("Load with a bad PORT: no error")
+	}
+}
+
 func smtpEnv(over map[string]string) func(string) string {
 	m := map[string]string{
 		"DATABASE_URL":  "postgres://x",
@@ -566,6 +632,25 @@ func TestLegalGraceRefusesAnInvalidDate(t *testing.T) {
 		_, err := config.LoadLookup(lookup(map[string]string{"DATABASE_URL": "x", "APP_BASE_URL": "y", "LEGAL_GRACE_UNTIL": v}))
 		if err == nil || !strings.Contains(err.Error(), "LEGAL_GRACE_UNTIL") {
 			t.Errorf("%q: %v", v, err)
+		}
+	}
+}
+
+// Migrating at boot is the default, and only the exact word "false" turns it
+// off: a deploy that never heard of the setting keeps migrating.
+func TestMigrateOnBoot(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "postgres://x", "APP_BASE_URL": "https://app.test", "STAFF_MFA_REQUIRED": "false"}
+	for value, want := range map[string]bool{"": true, "true": true, "0": true, "no": true, "FALSE": true, " false": true, "false": false} {
+		m := map[string]string{"MIGRATE_ON_BOOT": value}
+		for k, v := range base {
+			m[k] = v
+		}
+		c, err := config.Load(raw(m))
+		if err != nil {
+			t.Fatalf("MIGRATE_ON_BOOT=%q: %v", value, err)
+		}
+		if c.MigrateOnBoot != want {
+			t.Errorf("MIGRATE_ON_BOOT=%q: MigrateOnBoot=%v, want %v", value, c.MigrateOnBoot, want)
 		}
 	}
 }

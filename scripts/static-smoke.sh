@@ -15,10 +15,7 @@ fail() {
   exit 1
 }
 
-user="$(docker image inspect -f '{{.Config.User}}' "$image")"
-case "$user" in
-  "" | root | 0 | root:* | 0:*) fail "the image runs as root (user '$user')" ;;
-esac
+sh "$(dirname "$0")/image-user.sh" "$image"
 
 start() {
   c="$(docker run -d -p "127.0.0.1:$port:8080" "$@" "$image")"
@@ -78,6 +75,9 @@ case "$kind" in
     [ "$(status /verificar-email)" = 200 ] || fail "/verificar-email did not fall back to the app"
     curl -fsS "http://127.0.0.1:$port/verificar-email" | grep -q flutter_bootstrap.js ||
       fail "/verificar-email did not serve index.html"
+    # The policy below allows scripts from the image's own origin only:
+    # CanvasKit has to be in the image, not on a CDN.
+    [ "$(status /canvaskit/canvaskit.wasm)" = 200 ] || fail "the image does not serve CanvasKit"
     common_headers / /config.json /verificar-email
     has_header / "content-security-policy: .*connect-src 'self' https://api.test "
     ;;

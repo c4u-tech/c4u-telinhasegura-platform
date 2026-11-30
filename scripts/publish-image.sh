@@ -4,8 +4,8 @@
 #   reuse  prints "reused" after tagging an existing image whose build
 #          inputs are this commit's (its in-<digest> tag) with the
 #          revision, or "absent"
-#   build  (runs <context>/deploy/prebuild.sh first when it exists) builds
-#          telinhasegura-<component>:smoke with the revision label
+#   build  builds telinhasegura-<component>:smoke with the revision label;
+#          `docker build` on the context is the whole build
 #   push   pushes the built image as in-<digest> and <revision>
 # usage: scripts/publish-image.sh reuse|build|push <component> <revision>
 #   component: api | web | site | backup; revision: a 40-hex commit SHA
@@ -42,7 +42,6 @@ case "$step" in
       echo absent
     fi ;;
   build)
-    [ ! -f "$ctx/deploy/prebuild.sh" ] || sh "$ctx/deploy/prebuild.sh"
     docker build --build-arg "VERSION=$revision" \
       --label "org.opencontainers.image.revision=$revision" \
       --label "org.opencontainers.image.source=https://github.com/c4u-tech/c4u-telinhasegura-platform" \

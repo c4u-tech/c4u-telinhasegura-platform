@@ -1,6 +1,6 @@
 #!/bin/sh
 # The API image's smoke test,
-# run by CI's image job and by hand. It checks the image is not root,
+# run by CI's image job and by hand. It checks the image user is a number,
 # starts it against Postgres, waits for the image's own healthcheck, checks
 # /livez reports the expected version, and that SIGTERM drains cleanly.
 # usage: DATABASE_URL=... scripts/image-smoke.sh <image> <version>
@@ -12,12 +12,7 @@ version="${2:?usage: scripts/image-smoke.sh <image> <version>}"
 : "${DATABASE_URL:?DATABASE_URL is required}"
 port="${SMOKE_PORT:-18080}"
 
-user="$(docker image inspect -f '{{.Config.User}}' "$image")"
-case "$user" in
-  "" | root | 0 | root:* | 0:*)
-    echo "image-smoke: the image runs as root (user '$user')" >&2
-    exit 1 ;;
-esac
+sh "$(dirname "$0")/image-user.sh" "$image"
 
 c="$(docker run -d --add-host=host.docker.internal:host-gateway \
   -e DATABASE_URL -e APP_BASE_URL=https://app.test -e STAFF_MFA_REQUIRED=false \
