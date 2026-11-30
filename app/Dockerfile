@@ -32,7 +32,7 @@ COPY . .
 RUN flutter build web --release --no-web-resources-cdn --dart-define=RUNTIME_CONFIG=true
 
 # nginxinc/nginx-unprivileged:stable-alpine (nginx 1.30.5)
-FROM nginxinc/nginx-unprivileged:stable-alpine@sha256:15c994d10d6d78658721c3bcafff14cb281fba2a4bdf9d5ba92c416a472516e3
+FROM nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
 COPY deploy/default.conf /etc/nginx/conf.d/default.conf
 COPY --chmod=755 deploy/render-config.sh /usr/local/bin/render-config.sh
 COPY --chmod=755 deploy/40-telinha-config.sh /docker-entrypoint.d/40-telinha-config.sh
