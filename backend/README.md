@@ -114,6 +114,9 @@ Privileged MFA:
   challenge in the last 30 minutes. While on, it needs `STAFF_MFA_KEY`,
   or the API refuses to start. `make api` keeps a local key in
   `backend/tmp/staff-mfa.key`, made on its first run.
+- `MIGRATE_ON_BOOT` (default on; off only when exactly `false`): the
+  server applies the pending migrations as it starts. Off, it applies
+  none and refuses to start while one is pending; see "Migrations".
 
 Health:
 
@@ -130,8 +133,13 @@ in the repository.
 
 ## Migrations
 
-Numbered `.sql` files in `internal/platform/db/migrations`, applied at
-startup under an advisory lock, forward-only. Every migration
+Numbered `.sql` files in `internal/platform/db/migrations`, applied under
+an advisory lock, forward-only. By default the server applies them as it
+starts. A platform with a release step runs `api migrate` instead, which
+applies them and exits, reading only `DATABASE_URL`; there the server gets
+`MIGRATE_ON_BOOT=false`, and refuses to start while a migration is still
+pending, rather than serve on a schema that is behind. A schema newer than
+the build, as after a revert, is not an error. Every migration
 must keep the previous release working (expand/contract): add tables,
 nullable columns and indexes; drop or rename a column, or tighten a
 constraint, only in a later release that no running release still reads.
@@ -142,8 +150,9 @@ decided when that need arises. A migration must finish within about 50
 seconds: the image's healthcheck (20 s start period, then three 10 s
 retries) gets a starting task replaced after that, rolling the migration
 back and looping the rollout; a longer one needs a raised start period or
-a separate path. The API needs a direct connection to Postgres, not a
-transaction-mode pooler.
+a separate path. That limit is of migrating at startup: `api migrate` runs
+before the new version starts, under the release step's own deadline. The
+API needs a direct connection to Postgres, not a transaction-mode pooler.
 
 ## Container image
 

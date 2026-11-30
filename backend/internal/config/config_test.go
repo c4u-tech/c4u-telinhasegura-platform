@@ -65,6 +65,7 @@ func TestLoadAppliesDefaultsAndSplitsOrigins(t *testing.T) {
 		SweepInterval:                     time.Hour,
 		PackMaxDuration:                   20 * time.Minute,
 		PackRowSize:                       6,
+		MigrateOnBoot:                     true,
 		MailAllowed:                       noMailAllowlist(t),
 		MailPollInterval:                  5 * time.Second,
 		LegalGraceUntil:                   time.Date(2026, 11, 26, 3, 0, 0, 0, time.UTC),
