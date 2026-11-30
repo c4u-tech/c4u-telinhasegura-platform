@@ -46,7 +46,13 @@ inside it has its `X-Forwarded-For` read, from the right, skipping listed
 addresses, so the per-IP limits key on the client. List only the proxy's
 own network: a range as wide as `0.0.0.0/0` hands the key to the client.
 Unset (the default), the limits key on the TCP peer. A malformed entry
-stops the API from starting.
+stops the API from starting. `TRUSTED_PROXY` is read as the same setting,
+the name some platforms give it; with both set to different lists the API
+refuses to start, rather than guess which peers to trust.
+
+The API listens on `HTTP_ADDR` when it is set; otherwise on every
+interface at `PORT`, when a platform provides it; otherwise on `:8080`. A
+`PORT` that is not a port number stops the API from starting.
 
 Email. Every message goes to the `mail_outbox` table and a
 worker in the API delivers it every `MAIL_POLL_INTERVAL` (default `5s`,
@@ -123,7 +129,7 @@ Health:
 - `GET /livez`: the process answers, with no I/O, and reports the build
   (`{"version":"<sha>"}`, `dev` in a local build). The container's
   `HEALTHCHECK` runs `api healthcheck`, which asks it on
-  `127.0.0.1:<HTTP_ADDR port>` with a 2 s timeout.
+  `127.0.0.1:<the port the API listens on>` with a 2 s timeout.
 - `GET /healthz`: 200 when the database answers a ping within 2 s, else
   `503 unavailable`. For outside monitoring, never for the container's
   healthcheck: a database blip must not restart the API.
