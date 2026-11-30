@@ -75,6 +75,9 @@ case "$kind" in
     [ "$(status /verificar-email)" = 200 ] || fail "/verificar-email did not fall back to the app"
     curl -fsS "http://127.0.0.1:$port/verificar-email" | grep -q flutter_bootstrap.js ||
       fail "/verificar-email did not serve index.html"
+    # The policy below allows scripts from the image's own origin only:
+    # CanvasKit has to be in the image, not on a CDN.
+    [ "$(status /canvaskit/canvaskit.wasm)" = 200 ] || fail "the image does not serve CanvasKit"
     common_headers / /config.json /verificar-email
     has_header / "content-security-policy: .*connect-src 'self' https://api.test "
     ;;

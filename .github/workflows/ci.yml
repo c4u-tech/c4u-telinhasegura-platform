@@ -155,11 +155,6 @@ jobs:
         run: |
           result="$(sh scripts/publish-image.sh reuse "$COMPONENT" "$REVISION")"
           echo "result=$result" >> "$GITHUB_OUTPUT"
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        if: env.RUN == 'true' && matrix.component == 'web' && steps.reuse.outputs.result != 'reused'
-        with:
-          channel: stable
-          flutter-version: 3.47.6
       - name: Build
         if: env.RUN == 'true' && steps.reuse.outputs.result != 'reused'
         run: sh scripts/publish-image.sh build "$COMPONENT" "$REVISION"
