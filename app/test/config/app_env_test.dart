@@ -33,7 +33,7 @@ void main() {
 
   test('the committed environments pass and point at their hosts', () {
     for (final (env, host) in [
-      ('stg', 'stg.api.telinhasegura.coding4u.tech'),
+      ('stg', 'api.telinhasegura.stg.coding4u.tech'),
       ('prd', 'api.telinhasegura.coding4u.tech'),
     ]) {
       final text = File('config/$env.json').readAsStringSync();
