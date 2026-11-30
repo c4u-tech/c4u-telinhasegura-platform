@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,4 +138,60 @@ func TestMigrateGivesUpWhenItsContextEnds(t *testing.T) {
 		t.Fatalf("Migrate after the give-up: %v", err)
 	}
 	migrated(t, pool)
+}
+
+func TestPendingCountsEveryMigrationOnAnEmptySchema(t *testing.T) {
+	pool := dbtest.Empty(t)
+	ctx := context.Background()
+	pending, err := db.Pending(ctx, pool)
+	if err != nil {
+		t.Fatalf("an empty schema is not an error: %v", err)
+	}
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var applied int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&applied); err != nil {
+		t.Fatal(err)
+	}
+	if pending == 0 || pending != applied {
+		t.Fatalf("pending on an empty schema = %d, want every migration (%d)", pending, applied)
+	}
+}
+
+func TestPendingIsZeroAfterMigrateAndCountsWhatIsMissing(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	if pending, err := db.Pending(ctx, pool); err != nil || pending != 0 {
+		t.Fatalf("after Migrate: %d pending, %v", pending, err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM schema_migrations WHERE version = (SELECT max(version) FROM schema_migrations)`); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := db.Pending(ctx, pool); err != nil || pending != 1 {
+		t.Fatalf("one version forgotten: %d pending, %v", pending, err)
+	}
+	// A version this build does not know is a newer schema, as after a
+	// revert: it is not pending.
+	if _, err := pool.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ('migrations/9999_from_a_newer_build.sql')`); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := db.Pending(ctx, pool); err != nil || pending != 1 {
+		t.Fatalf("a newer schema: %d pending, %v", pending, err)
+	}
+}
+
+func TestEnsureMigratesOrRefusesAPendingSchema(t *testing.T) {
+	ctx := context.Background()
+	behind := dbtest.Empty(t)
+	err := db.Ensure(ctx, behind, false)
+	if err == nil || !strings.Contains(err.Error(), "pending") || !strings.Contains(err.Error(), "api migrate") {
+		t.Fatalf("a pending schema without migrating: %v, want it to say what to run", err)
+	}
+	if err := db.Ensure(ctx, behind, true); err != nil {
+		t.Fatalf("migrating: %v", err)
+	}
+	if err := db.Ensure(ctx, behind, false); err != nil {
+		t.Fatalf("an up-to-date schema without migrating: %v", err)
+	}
 }
