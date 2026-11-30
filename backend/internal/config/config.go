@@ -9,6 +9,7 @@ import (
 	"math"
 	netmail "net/mail"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -85,6 +86,46 @@ func Load(getenv func(string) string) (Config, error) {
 	})
 }
 
+// ListenAddr is where the API listens: HTTP_ADDR when set; otherwise every
+// interface at PORT, the name a platform gives the port it routes to;
+// otherwise :8080. The healthcheck command reads it too, to probe the same
+// port.
+func ListenAddr(getenv func(string) string) (string, error) {
+	if addr := getenv("HTTP_ADDR"); addr != "" {
+		return addr, nil
+	}
+	port := getenv("PORT")
+	if port == "" {
+		return ":8080", nil
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+		return "", fmt.Errorf("config: PORT: %q is not a port number", port)
+	}
+	return ":" + port, nil
+}
+
+// trustedProxies reads the peers whose X-Forwarded-For is believed, from
+// TRUSTED_PROXIES or from TRUSTED_PROXY, the name a platform gives it. Set to
+// different lists, one of the two is a leftover: it refuses rather than
+// guess which peers to trust.
+func trustedProxies(getenv func(string) string) ([]netip.Prefix, error) {
+	plural, err := clientip.ParseList(getenv("TRUSTED_PROXIES"))
+	if err != nil {
+		return nil, fmt.Errorf("config: TRUSTED_PROXIES: %w", err)
+	}
+	singular, err := clientip.ParseList(getenv("TRUSTED_PROXY"))
+	if err != nil {
+		return nil, fmt.Errorf("config: TRUSTED_PROXY: %w", err)
+	}
+	switch {
+	case singular == nil:
+		return plural, nil
+	case plural == nil || slices.Equal(plural, singular):
+		return singular, nil
+	}
+	return nil, errors.New("config: TRUSTED_PROXY and TRUSTED_PROXIES list different peers; set one of them")
+}
+
 // LoadLookup reads the settings through lookup, as os.LookupEnv answers:
 // a setting may be present but empty, which LEGAL_GRACE_UNTIL and
 // TERMS_GRACE_UNTIL tell apart from an unset one.
@@ -93,8 +134,12 @@ func LoadLookup(lookup func(string) (string, bool)) (Config, error) {
 		v, _ := lookup(k)
 		return v
 	}
+	addr, err := ListenAddr(getenv)
+	if err != nil {
+		return Config{}, err
+	}
 	c := Config{
-		Addr:           orDefault(getenv("HTTP_ADDR"), ":8080"),
+		Addr:           addr,
 		DatabaseURL:    getenv("DATABASE_URL"),
 		AppBaseURL:     strings.TrimRight(getenv("APP_BASE_URL"), "/"),
 		MailDir:        orDefault(getenv("MAIL_DIR"), "tmp/mail"),
@@ -114,7 +159,6 @@ func LoadLookup(lookup func(string) (string, bool)) (Config, error) {
 	if len(c.AppleClientIDs) > 0 && c.AndroidPackage == "" {
 		return Config{}, errors.New("config: APP_ANDROID_PACKAGE is required when APPLE_CLIENT_IDS is set")
 	}
-	var err error
 	if len(c.AppleClientIDs) > 0 {
 		c.AppleTeamID = strings.TrimSpace(getenv("APPLE_TEAM_ID"))
 		c.AppleKeyID = strings.TrimSpace(getenv("APPLE_KEY_ID"))
@@ -135,8 +179,8 @@ func LoadLookup(lookup func(string) (string, bool)) (Config, error) {
 	if c.TermsGraceUntil, err = graceSetting(lookup, "TERMS_GRACE_UNTIL", termsGraceDefault); err != nil {
 		return Config{}, err
 	}
-	if c.TrustedProxies, err = clientip.ParseList(getenv("TRUSTED_PROXIES")); err != nil {
-		return Config{}, fmt.Errorf("config: TRUSTED_PROXIES: %w", err)
+	if c.TrustedProxies, err = trustedProxies(getenv); err != nil {
+		return Config{}, err
 	}
 	if c.YouTubeSearchDailyLimit, err = intSetting(getenv, "YOUTUBE_SEARCH_DAILY_LIMIT", 95, 1, math.MaxInt32); err != nil {
 		return Config{}, err

@@ -91,11 +91,14 @@ func healthcheck(ctx context.Context, getenv func(string) string) error {
 	return nil
 }
 
-// probeURL is /livez on the loopback, at HTTP_ADDR's port (default 8080).
+// probeURL is /livez on the loopback, at the port the server listens on
+// (default 8080).
 func probeURL(getenv func(string) string) string {
 	port := "8080"
-	if _, p, err := net.SplitHostPort(getenv("HTTP_ADDR")); err == nil && p != "" {
-		port = p
+	if addr, err := config.ListenAddr(getenv); err == nil {
+		if _, p, err := net.SplitHostPort(addr); err == nil && p != "" {
+			port = p
+		}
 	}
 	return "http://127.0.0.1:" + port + "/livez"
 }
