@@ -261,3 +261,45 @@ jobs:
       # Leave out the components whose image the environment already runs.
       changed-only: true
     secrets: inherit
+
+  # Staging runs on a platform that builds, checks and publishes each image
+  # itself, through its reusable workflow, and then deploys it and reports
+  # the result. A push to stg calls it once per service, after the whole gate.
+  # It publishes under its own tag: the bare commit SHA is the tag the images
+  # job publishes and the production deploy resolves. The deploy is asked for
+  # only while PLATFORM_DEPLOY_STG is "true"; off, the push still builds,
+  # checks and publishes. The if has the shape of the deploy job's, for the
+  # same reason.
+  platform:
+    needs: [ci-ok]
+    if: ${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'stg' }}
+    strategy:
+      # One service failing never cancels the others.
+      fail-fast: false
+      matrix:
+        include:
+          - component: api
+            context: backend
+          - component: web
+            context: app
+          - component: site
+            context: site
+    permissions:
+      contents: read
+      packages: write
+      # The called workflow reads its own commit to fetch its scripts.
+      id-token: write
+    # v1.0.1
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/build-image.yml@75a1aa729d4d4bef56abb7d7d973e03a476c4f90
+    with:
+      context: ${{ matrix.context }}
+      image: ghcr.io/c4u-tech/telinhasegura-${{ matrix.component }}
+      tag: stg-${{ github.sha }}
+      build_args: VERSION=${{ github.sha }}
+      service: telinhasegura-${{ matrix.component }}
+      env: stg
+      state_repository: ${{ vars.DEPLOY_STATE_REPOSITORY }}
+      deploy: ${{ vars.PLATFORM_DEPLOY_STG == 'true' }}
+      deploy_request_app_client_id: ${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}
+    secrets:
+      deploy_request_app_private_key: ${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}
