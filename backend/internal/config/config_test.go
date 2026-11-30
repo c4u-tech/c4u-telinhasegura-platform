@@ -65,6 +65,7 @@ func TestLoadAppliesDefaultsAndSplitsOrigins(t *testing.T) {
 		SweepInterval:                     time.Hour,
 		PackMaxDuration:                   20 * time.Minute,
 		PackRowSize:                       6,
+		MigrateOnBoot:                     true,
 		MailAllowed:                       noMailAllowlist(t),
 		MailPollInterval:                  5 * time.Second,
 		LegalGraceUntil:                   time.Date(2026, 11, 26, 3, 0, 0, 0, time.UTC),
@@ -631,6 +632,25 @@ func TestLegalGraceRefusesAnInvalidDate(t *testing.T) {
 		_, err := config.LoadLookup(lookup(map[string]string{"DATABASE_URL": "x", "APP_BASE_URL": "y", "LEGAL_GRACE_UNTIL": v}))
 		if err == nil || !strings.Contains(err.Error(), "LEGAL_GRACE_UNTIL") {
 			t.Errorf("%q: %v", v, err)
+		}
+	}
+}
+
+// Migrating at boot is the default, and only the exact word "false" turns it
+// off: a deploy that never heard of the setting keeps migrating.
+func TestMigrateOnBoot(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "postgres://x", "APP_BASE_URL": "https://app.test", "STAFF_MFA_REQUIRED": "false"}
+	for value, want := range map[string]bool{"": true, "true": true, "0": true, "no": true, "FALSE": true, " false": true, "false": false} {
+		m := map[string]string{"MIGRATE_ON_BOOT": value}
+		for k, v := range base {
+			m[k] = v
+		}
+		c, err := config.Load(raw(m))
+		if err != nil {
+			t.Fatalf("MIGRATE_ON_BOOT=%q: %v", value, err)
+		}
+		if c.MigrateOnBoot != want {
+			t.Errorf("MIGRATE_ON_BOOT=%q: MigrateOnBoot=%v, want %v", value, c.MigrateOnBoot, want)
 		}
 	}
 }

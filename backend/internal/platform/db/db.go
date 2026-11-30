@@ -64,6 +64,47 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	return apply(ctx, conn)
 }
 
+// Pending counts the migrations of this build not yet recorded in
+// schema_migrations. A schema without the table has every one of them
+// pending. A version recorded that this build does not know is a newer
+// schema, as after a revert, and is not counted.
+func Pending(ctx context.Context, pool *pgxpool.Pool) (int, error) {
+	names, err := fs.Glob(migrations, "migrations/*.sql")
+	if err != nil {
+		return 0, err
+	}
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('schema_migrations') IS NOT NULL`).Scan(&exists); err != nil {
+		return 0, fmt.Errorf("db: schema_migrations: %w", err)
+	}
+	if !exists {
+		return len(names), nil
+	}
+	var applied int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations WHERE version = ANY($1)`, names).Scan(&applied); err != nil {
+		return 0, fmt.Errorf("db: schema_migrations: %w", err)
+	}
+	return len(names) - applied, nil
+}
+
+// Ensure leaves the schema ready for this build, or refuses. With migrate it
+// applies what is pending. Without, something else ran the migrations, and a
+// schema still behind is an error: serving on it would fail request by
+// request instead of at the start.
+func Ensure(ctx context.Context, pool *pgxpool.Pool, migrate bool) error {
+	if migrate {
+		return Migrate(ctx, pool)
+	}
+	pending, err := Pending(ctx, pool)
+	if err != nil {
+		return err
+	}
+	if pending > 0 {
+		return fmt.Errorf(`db: %d migrations pending: run "api migrate" before starting the server`, pending)
+	}
+	return nil
+}
+
 // apply is the migration run itself, on the locked connection.
 func apply(ctx context.Context, conn *pgxpool.Conn) error {
 	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (

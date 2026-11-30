@@ -49,13 +49,23 @@ jobs:
   check:
     needs: [affected]
     runs-on: ubuntu-latest
-    # Postgres for the backend's integration tests (dbtest).
+    # Postgres for the backend's integration tests (dbtest): the major
+    # production runs, which every target uses, and the next one, on which
+    # the backend's Go tests run a second time.
     services:
       postgres:
         image: postgres:17
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+      postgres19:
+        image: postgres:19
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5433:5432"]
         options: >-
           --health-cmd pg_isready --health-interval 5s
           --health-timeout 5s --health-retries 10
@@ -71,6 +81,13 @@ jobs:
         with:
           channel: stable
           flutter-version: 3.47.6
+      # Before the gate, which stays the job's last step: the same Go tests
+      # of the backend, on the newer Postgres.
+      - name: Backend tests on Postgres 19
+        if: github.event_name != 'pull_request' || contains(needs.affected.outputs.go, 'backend/')
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5433/postgres?sslmode=disable
+        run: make go-test GO_MODULES=backend/
       - name: Check
         env:
           GO: ${{ needs.affected.outputs.go }}
