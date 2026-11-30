@@ -86,9 +86,31 @@ func TestCommand(t *testing.T) {
 	if c, err := command([]string{"healthcheck"}); c != "healthcheck" || err != nil {
 		t.Fatalf("healthcheck: %q %v", c, err)
 	}
-	for _, args := range [][]string{{"migrate"}, {"healthcheck", "x"}, {""}} {
+	if c, err := command([]string{"migrate"}); c != "migrate" || err != nil {
+		t.Fatalf("migrate: %q %v", c, err)
+	}
+	for _, args := range [][]string{{"migrate", "x"}, {"healthcheck", "x"}, {"serve"}, {""}} {
 		if _, err := command(args); err == nil || !strings.Contains(err.Error(), "usage:") {
 			t.Errorf("%q: %v, want the usage", args, err)
 		}
+	}
+}
+
+// The release command of a platform runs with the database address and
+// nothing else of the server's settings.
+func TestMigrateReadsOnlyDatabaseURL(t *testing.T) {
+	err := migrate(context.Background(), func(string) string { return "" })
+	if err == nil || !strings.Contains(err.Error(), "DATABASE_URL") {
+		t.Fatalf("no address: %v, want it to name DATABASE_URL", err)
+	}
+	only := func(k string) string {
+		if k == "DATABASE_URL" {
+			return "postgres://nobody@127.0.0.1:1/none?connect_timeout=1"
+		}
+		return ""
+	}
+	err = migrate(context.Background(), only)
+	if err == nil || strings.Contains(err.Error(), "config:") || strings.Contains(err.Error(), "APP_BASE_URL") {
+		t.Fatalf("the address alone: %v, want a database error, not a settings one", err)
 	}
 }

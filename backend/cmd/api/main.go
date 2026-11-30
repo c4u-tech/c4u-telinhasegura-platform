@@ -37,7 +37,7 @@ import (
 // reported by /livez.
 var version = "dev"
 
-const usage = "usage: api | api healthcheck"
+const usage = "usage: api | api healthcheck | api migrate"
 
 func main() {
 	cmd, err := command(os.Args[1:])
@@ -52,6 +52,13 @@ func main() {
 		}
 		return
 	}
+	if cmd == "migrate" {
+		if err := migrate(context.Background(), os.Getenv); err != nil {
+			fmt.Fprintln(os.Stderr, "api migrate:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := serve(log); err != nil {
 		log.Error("api stopped", "err", err)
@@ -59,15 +66,34 @@ func main() {
 	}
 }
 
-// command reads the arguments: none serves the API, "healthcheck" probes it.
+// command reads the arguments: none serves the API, "healthcheck" probes it,
+// "migrate" applies the pending migrations and exits.
 func command(args []string) (string, error) {
 	switch {
 	case len(args) == 0:
 		return "serve", nil
 	case len(args) == 1 && args[0] == "healthcheck":
 		return "healthcheck", nil
+	case len(args) == 1 && args[0] == "migrate":
+		return "migrate", nil
 	}
 	return "", errors.New(usage)
+}
+
+// migrate applies the pending migrations and returns: the release command of
+// a platform that runs it before the new version starts. It reads only
+// DATABASE_URL, since that is all such a command is sure to be given.
+func migrate(ctx context.Context, getenv func(string) string) error {
+	url := getenv("DATABASE_URL")
+	if url == "" {
+		return errors.New("DATABASE_URL is required")
+	}
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	return db.Migrate(ctx, pool)
 }
 
 // healthcheck is the container's HEALTHCHECK: distroless has no shell or
@@ -113,7 +139,7 @@ func serve(log *slog.Logger) error {
 		return err
 	}
 	defer pool.Close()
-	if err := db.Migrate(ctx, pool); err != nil {
+	if err := db.Ensure(ctx, pool, cfg.MigrateOnBoot); err != nil {
 		return err
 	}
 

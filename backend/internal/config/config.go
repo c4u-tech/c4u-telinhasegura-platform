@@ -45,6 +45,7 @@ type Config struct {
 	SweepInterval                     time.Duration  // how often the sweep runs
 	PackMaxDuration                   time.Duration  // the longest total of a pack's videos
 	PackRowSize                       int            // packs in a child's row
+	MigrateOnBoot                     bool           // the server applies pending migrations as it starts
 	StaffMFARequired                  bool           // admin and moderator routes need an elevation
 	StaffMFAKey                       []byte         // seals TOTP secrets; nil: the MFA routes answer 503
 	TrustedProxies                    []netip.Prefix // peers whose X-Forwarded-For is believed
@@ -196,6 +197,10 @@ func LoadLookup(lookup func(string) (string, bool)) (Config, error) {
 	if c.PackRowSize, err = intSetting(getenv, "PACK_ROW_SIZE", 6, 1, 12); err != nil {
 		return Config{}, err
 	}
+	// Off only when spelled "false": a deploy that never heard of the setting
+	// keeps migrating at boot. A platform that runs "api migrate" as a release
+	// command, before the new version starts, turns it off.
+	c.MigrateOnBoot = getenv("MIGRATE_ON_BOOT") != "false"
 	// The switch is off only when spelled "false", so a typo keeps admin
 	// power behind the second factor. On without a
 	// key would lock every admin out, so boot refuses it.
