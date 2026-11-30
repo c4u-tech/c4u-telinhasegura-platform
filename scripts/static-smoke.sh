@@ -15,10 +15,7 @@ fail() {
   exit 1
 }
 
-user="$(docker image inspect -f '{{.Config.User}}' "$image")"
-case "$user" in
-  "" | root | 0 | root:* | 0:*) fail "the image runs as root (user '$user')" ;;
-esac
+sh "$(dirname "$0")/image-user.sh" "$image"
 
 start() {
   c="$(docker run -d -p "127.0.0.1:$port:8080" "$@" "$image")"
