@@ -79,6 +79,16 @@ func TestHealthcheckDefaultsToPort8080(t *testing.T) {
 	}
 }
 
+func TestHealthcheckProbesThePortTheServerListensOn(t *testing.T) {
+	get := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if got := probeURL(get(map[string]string{"PORT": "9000"})); got != "http://127.0.0.1:9000/livez" {
+		t.Errorf("PORT alone: %q", got)
+	}
+	if got := probeURL(get(map[string]string{"HTTP_ADDR": "0.0.0.0:7000", "PORT": "9000"})); got != "http://127.0.0.1:7000/livez" {
+		t.Errorf("HTTP_ADDR wins: %q", got)
+	}
+}
+
 func TestCommand(t *testing.T) {
 	if c, err := command(nil); c != "serve" || err != nil {
 		t.Fatalf("no argument: %q %v", c, err)
