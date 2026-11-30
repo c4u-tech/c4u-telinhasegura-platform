@@ -1,0 +1,45 @@
+# Every action is pinned by commit and every base image by digest: a pin only
+# moves when someone moves it. Dependabot proposes the moves, once a week,
+# into dev. The prefix makes its titles pass the pr-title check.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+  - package-ecosystem: docker
+    directory: /backend
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+  - package-ecosystem: docker
+    directory: /app
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+  - package-ecosystem: docker
+    directory: /site
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+  # The backup image carries the client tools of the Postgres major that
+  # production runs: a newer major is a decision, not an update.
+  - package-ecosystem: docker
+    directory: /deploy/backup
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
