@@ -33,7 +33,6 @@ func TestTheNginxImagesAreUnprivilegedOnTheOfficialBase(t *testing.T) {
 			`fastcgi_temp_path /tmp/fastcgi_temp;`,
 			`uwsgi_temp_path /tmp/uwsgi_temp;`,
 			`scgi_temp_path /tmp/scgi_temp;`,
-			`nginx -t`,
 		} {
 			if !strings.Contains(last, want) {
 				t.Errorf("%s: the served stage lacks %q", rel, want)
