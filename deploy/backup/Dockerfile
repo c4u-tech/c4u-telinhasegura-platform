@@ -4,7 +4,7 @@
 # its comment.
 
 # postgres:17-alpine (17.11, Alpine 3.24)
-FROM postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+FROM postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
 RUN apk add --no-cache curl tzdata
 # age v1.3.2, rclone v1.75.2, supercronic v0.2.49 (linux-amd64)
 RUN set -eu; cd /tmp; \
