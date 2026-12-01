@@ -10,7 +10,10 @@ FROM nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f666
 # switch to the nginx user and move every path nginx writes to /tmp, so the
 # image runs as user 101 (nginx). The greps fail the build if an edit did not
 # take; the smoke test, which starts the image, is what proves it serves.
-RUN sed -i '/^user  nginx;/d' /etc/nginx/nginx.conf \
+# The packages are upgraded first: the base is rebuilt less often than its
+# packages get security fixes, and a pinned digest never picks them up.
+RUN apk upgrade --no-cache \
+ && sed -i '/^user  nginx;/d' /etc/nginx/nginx.conf \
  && sed -i 's,^pid .*;,pid /tmp/nginx.pid;,' /etc/nginx/nginx.conf \
  && sed -i '/^http {/a\    client_body_temp_path /tmp/client_temp;\n    proxy_temp_path /tmp/proxy_temp;\n    fastcgi_temp_path /tmp/fastcgi_temp;\n    uwsgi_temp_path /tmp/uwsgi_temp;\n    scgi_temp_path /tmp/scgi_temp;' /etc/nginx/nginx.conf \
  && ! grep -q '^user' /etc/nginx/nginx.conf \
