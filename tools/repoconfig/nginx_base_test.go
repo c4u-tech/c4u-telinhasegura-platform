@@ -26,6 +26,8 @@ func TestTheNginxImagesAreUnprivilegedOnTheOfficialBase(t *testing.T) {
 			t.Errorf("%s: the served stage does not end up as USER 101", rel)
 		}
 		for _, want := range []string{
+			// The base is rebuilt less often than its packages are fixed.
+			`apk upgrade --no-cache`,
 			`/^user  nginx;/d`,
 			`pid /tmp/nginx.pid;`,
 			`client_body_temp_path /tmp/client_temp;`,
