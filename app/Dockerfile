@@ -1,6 +1,6 @@
 # The web app image: the release web build, made in the first stage, served
-# by unprivileged nginx on 8080 with /config.json and the security headers
-# rendered at start. `docker build` on this directory is the whole build:
+# by nginx, made unprivileged below, on 8080 with /config.json and the
+# security headers rendered at start. `docker build` on this directory is the whole build:
 # nothing runs before it. The bases are pinned by digest; bump each together
 # with the tag in its comment.
 
@@ -31,8 +31,20 @@ COPY . .
 # /config.json; CanvasKit served from the image, not a CDN.
 RUN flutter build web --release --no-web-resources-cdn --dart-define=RUNTIME_CONFIG=true
 
-# nginxinc/nginx-unprivileged:stable-alpine (nginx 1.30.5)
-FROM nginxinc/nginx-unprivileged:stable-alpine@sha256:15c994d10d6d78658721c3bcafff14cb281fba2a4bdf9d5ba92c416a472516e3
+# nginx:1.30.8-alpine
+FROM nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+# Unprivileged: the official image starts as root and writes its pid and its
+# temporary files under paths only root can write. These lines drop the
+# switch to the nginx user and move every path nginx writes to /tmp, so the
+# image runs as user 101 (nginx). The greps fail the build if an edit did not
+# take; the smoke test, which starts the image, is what proves it serves.
+RUN sed -i '/^user  nginx;/d' /etc/nginx/nginx.conf \
+ && sed -i 's,^pid .*;,pid /tmp/nginx.pid;,' /etc/nginx/nginx.conf \
+ && sed -i '/^http {/a\    client_body_temp_path /tmp/client_temp;\n    proxy_temp_path /tmp/proxy_temp;\n    fastcgi_temp_path /tmp/fastcgi_temp;\n    uwsgi_temp_path /tmp/uwsgi_temp;\n    scgi_temp_path /tmp/scgi_temp;' /etc/nginx/nginx.conf \
+ && ! grep -q '^user' /etc/nginx/nginx.conf \
+ && grep -q '^pid /tmp/nginx.pid;$' /etc/nginx/nginx.conf \
+ && [ "$(grep -c '_temp_path /tmp/' /etc/nginx/nginx.conf)" = 5 ]
+USER 101
 COPY deploy/default.conf /etc/nginx/conf.d/default.conf
 COPY --chmod=755 deploy/render-config.sh /usr/local/bin/render-config.sh
 COPY --chmod=755 deploy/40-telinha-config.sh /docker-entrypoint.d/40-telinha-config.sh
