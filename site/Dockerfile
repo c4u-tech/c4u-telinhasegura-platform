@@ -4,7 +4,7 @@
 # and in app/Dockerfile.
 
 # nginx:1.30.8-alpine
-FROM nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+FROM nginx:1.31.0-alpine@sha256:2f07d83bf561b506400dc183b1b2003803e39efbd22451f848adaba14d28c7c7
 # Unprivileged: the official image starts as root and writes its pid and its
 # temporary files under paths only root can write. These lines drop the
 # switch to the nginx user and move every path nginx writes to /tmp, so the
