@@ -127,11 +127,11 @@ Privileged MFA:
 Health:
 
 - `GET /livez`: the process answers, with no I/O, and reports the build
-  (`{"version":"<sha>"}`, `dev` in a local build). The container's
-  `HEALTHCHECK` runs `api healthcheck`, which asks it on
-  `127.0.0.1:<the port the API listens on>` with a 2 s timeout.
+  (`{"version":"<sha>"}`, `dev` in a local build).
 - `GET /healthz`: the process answers, with no I/O and no database; an
-  empty 200. For outside monitoring.
+  empty 200. The container's `HEALTHCHECK` runs `api healthcheck`, which
+  asks it on `127.0.0.1:<the port the API listens on>` with a 2 s
+  timeout. Also for outside monitoring.
 - `GET /readyz`: 200 when the database answers a ping within 2 s and the
   API is not shutting down, else `503 unavailable`. Never for the
   container's healthcheck: a database blip must not restart the API.

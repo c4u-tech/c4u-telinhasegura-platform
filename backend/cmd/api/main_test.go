@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// livez serves h on 127.0.0.1 and returns an env whose HTTP_ADDR is
+// probed serves h on 127.0.0.1 and returns an env whose HTTP_ADDR is
 // addr with the server's port in place of PORT.
-func livez(t *testing.T, addr string, h http.HandlerFunc) func(string) string {
+func probed(t *testing.T, addr string, h http.HandlerFunc) func(string) string {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
@@ -30,23 +30,42 @@ func livez(t *testing.T, addr string, h http.HandlerFunc) func(string) string {
 }
 
 func ok(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/livez" {
+	if r.URL.Path != "/healthz" || r.Method != http.MethodGet {
 		http.NotFound(w, r)
 		return
 	}
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(http.StatusOK) // an empty 200: the body is not part of the contract
 }
 
 func TestHealthcheckPassesOnALiveAPI(t *testing.T) {
 	for _, addr := range []string{":PORT", "0.0.0.0:PORT", "[::]:PORT", "127.0.0.1:PORT"} {
-		if err := healthcheck(context.Background(), livez(t, addr, ok)); err != nil {
+		if err := healthcheck(context.Background(), probed(t, addr, ok)); err != nil {
 			t.Errorf("HTTP_ADDR %s: %v", addr, err)
 		}
 	}
 }
 
+func TestHealthcheckPassesOnAnEmptyOK(t *testing.T) {
+	if err := healthcheck(context.Background(), probed(t, ":PORT", ok)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHealthcheckDoesNotProbeLivez(t *testing.T) {
+	onlyLivez := probed(t, ":PORT", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/livez" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"version":"dev"}`))
+	})
+	if err := healthcheck(context.Background(), onlyLivez); err == nil {
+		t.Fatal("a server that answers only /livez passed the healthcheck")
+	}
+}
+
 func TestHealthcheckFails(t *testing.T) {
-	down := livez(t, ":PORT", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) })
+	down := probed(t, ":PORT", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) })
 	if err := healthcheck(context.Background(), down); err == nil {
 		t.Error("503: no error")
 	}
@@ -65,7 +84,7 @@ func TestHealthcheckFails(t *testing.T) {
 	}
 
 	release := make(chan struct{})
-	slow := livez(t, ":PORT", func(w http.ResponseWriter, _ *http.Request) { <-release })
+	slow := probed(t, ":PORT", func(w http.ResponseWriter, _ *http.Request) { <-release })
 	defer close(release)
 	start := time.Now()
 	if err := healthcheck(context.Background(), slow); err == nil || time.Since(start) > 3*time.Second {
@@ -74,17 +93,17 @@ func TestHealthcheckFails(t *testing.T) {
 }
 
 func TestHealthcheckDefaultsToPort8080(t *testing.T) {
-	if got := probeURL(func(string) string { return "" }); got != "http://127.0.0.1:8080/livez" {
+	if got := probeURL(func(string) string { return "" }); got != "http://127.0.0.1:8080/healthz" {
 		t.Fatalf("probe URL %q", got)
 	}
 }
 
 func TestHealthcheckProbesThePortTheServerListensOn(t *testing.T) {
 	get := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
-	if got := probeURL(get(map[string]string{"PORT": "9000"})); got != "http://127.0.0.1:9000/livez" {
+	if got := probeURL(get(map[string]string{"PORT": "9000"})); got != "http://127.0.0.1:9000/healthz" {
 		t.Errorf("PORT alone: %q", got)
 	}
-	if got := probeURL(get(map[string]string{"HTTP_ADDR": "0.0.0.0:7000", "PORT": "9000"})); got != "http://127.0.0.1:7000/livez" {
+	if got := probeURL(get(map[string]string{"HTTP_ADDR": "0.0.0.0:7000", "PORT": "9000"})); got != "http://127.0.0.1:7000/healthz" {
 		t.Errorf("HTTP_ADDR wins: %q", got)
 	}
 }

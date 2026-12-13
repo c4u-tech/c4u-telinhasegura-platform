@@ -97,7 +97,7 @@ func migrate(ctx context.Context, getenv func(string) string) error {
 }
 
 // healthcheck is the container's HEALTHCHECK: distroless has no shell or
-// curl, so the binary asks its own /livez. It
+// curl, so the binary asks its own /healthz. It
 // reads only HTTP_ADDR.
 func healthcheck(ctx context.Context, getenv func(string) string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -112,12 +112,12 @@ func healthcheck(ctx context.Context, getenv func(string) string) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("/livez answered %d", res.StatusCode)
+		return fmt.Errorf("/healthz answered %d", res.StatusCode)
 	}
 	return nil
 }
 
-// probeURL is /livez on the loopback, at the port the server listens on
+// probeURL is /healthz on the loopback, at the port the server listens on
 // (default 8080).
 func probeURL(getenv func(string) string) string {
 	port := "8080"
@@ -126,7 +126,7 @@ func probeURL(getenv func(string) string) string {
 			port = p
 		}
 	}
-	return "http://127.0.0.1:" + port + "/livez"
+	return "http://127.0.0.1:" + port + "/healthz"
 }
 
 func serve(log *slog.Logger) error {
