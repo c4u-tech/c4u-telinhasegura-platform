@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/logging"
@@ -43,16 +44,17 @@ func TestALogLineInsideASpanCarriesItsIDs(t *testing.T) {
 
 func TestALogLineOutsideASpanHasNoIDs(t *testing.T) {
 	var buf bytes.Buffer
-	log := logging.New(&buf).With("a", 1).WithGroup("g")
+	log := logging.New(&buf).With("a", 1)
 
 	log.InfoContext(context.Background(), "hello", "b", 2)
 
-	line := decode(t, &buf)
+	raw := buf.String()
 	for _, k := range []string{"trace_id", "span_id"} {
-		if _, ok := line[k]; ok {
-			t.Errorf("%s present outside a span: %v", k, line)
+		if strings.Contains(raw, k) {
+			t.Errorf("%s present outside a span: %s", k, raw)
 		}
 	}
+	line := decode(t, &buf)
 	if line["a"] != float64(1) {
 		t.Errorf("With attrs lost: %v", line)
 	}

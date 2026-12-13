@@ -55,7 +55,6 @@ func accessLines(t *testing.T, raw string) []map[string]any {
 func TestEveryRequestLeavesOneAccessLine(t *testing.T) {
 	spans, _ := observe(t)
 	raw := serveLogged(t, http.MethodGet, "/v1/version")
-	t.Log(strings.TrimSpace(raw))
 
 	lines := accessLines(t, raw)
 	if len(lines) != 1 {
@@ -80,6 +79,12 @@ func TestEveryRequestLeavesOneAccessLine(t *testing.T) {
 	}
 	if l["trace_id"] != got[0].SpanContext.TraceID().String() {
 		t.Errorf("trace_id = %v, want the span's %s", l["trace_id"], got[0].SpanContext.TraceID())
+	}
+	if l["span_id"] != got[0].SpanContext.SpanID().String() {
+		t.Errorf("span_id = %v, want the span's %s", l["span_id"], got[0].SpanContext.SpanID())
+	}
+	if _, ok := l["time"].(string); !ok {
+		t.Errorf("time = %v, want a timestamp", l["time"])
 	}
 }
 
@@ -124,8 +129,46 @@ func TestTheAccessLineNeverCarriesThePathQueryOrClientAddress(t *testing.T) {
 
 func TestAnUnknownMethodIsLoggedAsOther(t *testing.T) {
 	observe(t)
-	lines := accessLines(t, serveLogged(t, "SECRETVERB", "/v1/version"))
+	raw := serveLogged(t, "SECRETVERB", "/v1/version")
+	if strings.Contains(raw, "SECRETVERB") {
+		t.Errorf("the line carries the made-up verb: %s", raw)
+	}
+	lines := accessLines(t, raw)
 	if len(lines) != 1 || lines[0]["http.request.method"] != "_OTHER" {
 		t.Fatalf("got %v, want method _OTHER", lines)
+	}
+}
+
+func TestTheFailureLineCarriesTheTraceIDOfItsAccessLine(t *testing.T) {
+	spans, _ := observe(t)
+	// With the pool closed, the session lookup fails with an error no mapping knows.
+	var buf bytes.Buffer
+	a := newAPI(t, func(s *httpapi.Server) { s.Log = logging.New(&buf) })
+	a.pool.Close()
+	a.do(http.MethodGet, "/v1/session", nil, "Cookie", "__Host-ts_session=whatever")
+	raw := buf.String()
+
+	var failure, access map[string]any
+	for _, l := range accessLines(t, raw) {
+		switch l["msg"] {
+		case "request failed":
+			failure = l
+		case "request":
+			access = l
+		}
+	}
+	if failure == nil || access == nil {
+		t.Fatalf("want a failure line and an access line: %s", raw)
+	}
+	if access["http.response.status_code"] != float64(500) {
+		t.Fatalf("status = %v, want 500", access["http.response.status_code"])
+	}
+	got := spans.GetSpans()
+	if len(got) != 1 {
+		t.Fatalf("%d spans, want 1", len(got))
+	}
+	want := got[0].SpanContext.TraceID().String()
+	if failure["trace_id"] != want || access["trace_id"] != want {
+		t.Errorf("trace ids: failure %v, access %v, span %s", failure["trace_id"], access["trace_id"], want)
 	}
 }
