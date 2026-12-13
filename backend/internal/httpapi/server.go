@@ -63,7 +63,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	// The instrumentation is the outermost layer. Health probes make no span and
 	// no metric: they arrive every few seconds and say nothing about traffic.
-	return otelhttp.NewHandler(s.cors(withRoute(mux)), "http.server",
+	return otelhttp.NewHandler(withRoute(s.cors(mux)), "http.server",
 		otelhttp.WithFilter(func(r *http.Request) bool { return !isHealth(r) }))
 }
 
@@ -90,13 +90,17 @@ func route(r *http.Request) string {
 	return path
 }
 
-// withRoute runs next, then fixes the request's span. It sits inside the
-// instrumentation, on the same request the mux annotates with its pattern.
+// withRoute runs next, then fixes the request's span and metric labels. It
+// wraps the CORS layer, which answers a preflight without calling the mux, so a
+// preflight is scrubbed too. The CORS layer forwards the same request, so the
+// pattern the mux sets stays visible here.
 //
 // The instrumentation records the raw path and query on the span when it
-// starts it. Both are unbounded and can carry a caller's data (an id, a token),
-// so they are overwritten with empty values; the matched route template goes in
-// as http.route. An unmatched path leaves http.route unset.
+// starts it. Both are unbounded and can carry a caller's data (an id, a token).
+// The SDK cannot delete an attribute, so the two are overwritten with empty
+// strings; the matched route template goes in as http.route. An unmatched path
+// leaves http.route unset, and its pattern is cleared so the instrumentation
+// does not label the duration metric with the catch-all "/".
 func withRoute(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(w, r)
@@ -104,6 +108,8 @@ func withRoute(next http.Handler) http.Handler {
 		span.SetAttributes(attribute.String("url.path", ""), attribute.String("url.query", ""))
 		if matched := route(r); matched != "" {
 			span.SetAttributes(attribute.String("http.route", matched))
+		} else {
+			r.Pattern = ""
 		}
 	})
 }
