@@ -3,6 +3,7 @@ package curation
 import (
 	"context"
 	"errors"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/audit"
 )
@@ -36,7 +37,7 @@ func (s *Service) ReportUnavailable(ctx context.Context, c Child, videoID string
 	case errors.Is(err, ErrVideoNotFound):
 	case err != nil:
 		// The source's errors carry neither the key nor the URL.
-		s.d.Log.Error("curation: video source failed", "err", err)
+		s.d.Log.ErrorContext(ctx, "curation: video source failed", "error_class", errclass.Of(err))
 		return nil
 	case s.refusal(m) == "":
 		return nil

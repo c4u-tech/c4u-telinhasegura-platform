@@ -3,6 +3,7 @@ package privacy
 import (
 	"context"
 	"errors"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/appleid"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/audit"
@@ -53,7 +54,7 @@ func (s *Service) DeleteAccount(ctx context.Context, accountID string, apple *Ap
 	}
 	// Best effort: the erasure already took effect.
 	if err := s.d.Mail.Send(ctx, msgAccountDeleted(email)); err != nil {
-		s.d.Log.Error("privacy: deletion notice not sent", "err", err)
+		s.d.Log.ErrorContext(ctx, "privacy: deletion notice not sent", "error_class", errclass.Of(err))
 	}
 	return nil
 }

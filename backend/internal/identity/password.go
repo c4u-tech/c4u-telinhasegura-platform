@@ -4,6 +4,7 @@ package identity
 
 import (
 	"context"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"log/slog"
 	"strings"
 	"unicode/utf8"
@@ -52,7 +53,7 @@ func (p PasswordPolicy) Check(ctx context.Context, password string) error {
 	}
 	breached, err := p.Breaches.IsBreached(ctx, password)
 	if err != nil {
-		p.Log.Warn("breached-password check unavailable; password accepted on length alone", "err", err)
+		p.Log.WarnContext(ctx, "breached-password check unavailable; password accepted on length alone", "error_class", errclass.Of(err))
 		return nil
 	}
 	if breached {

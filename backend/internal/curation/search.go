@@ -3,6 +3,7 @@ package curation
 import (
 	"context"
 	"errors"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"strings"
 	"unicode/utf8"
 )
@@ -79,7 +80,7 @@ func (s *Service) searchYouTube(ctx context.Context, q string) ([]Metadata, erro
 	}
 	ids, err := s.d.Search.Search(ctx, q)
 	if err != nil {
-		s.d.Log.Error("curation: search source failed", "err", err)
+		s.d.Log.ErrorContext(ctx, "curation: search source failed", "error_class", errclass.Of(err))
 		if errors.Is(err, ErrSearchQuota) {
 			// YouTube's own quota is spent: ask no more until it renews.
 			return nil, &SearchUnavailableError{RetryAfter: s.d.SearchBudget.Exhaust()}
@@ -94,9 +95,9 @@ func (s *Service) searchYouTube(ctx context.Context, q string) ([]Metadata, erro
 	var unreadable *BatchItemsError
 	if errors.As(err, &unreadable) {
 		// The readable items still answer; the rest are left out.
-		s.d.Log.Warn("curation: search results partly unreadable", "err", err)
+		s.d.Log.WarnContext(ctx, "curation: search results partly unreadable", "error_class", errclass.Of(err))
 	} else if err != nil {
-		s.d.Log.Error("curation: video source failed", "err", err)
+		s.d.Log.ErrorContext(ctx, "curation: video source failed", "error_class", errclass.Of(err))
 		return nil, &SearchUnavailableError{}
 	}
 	for _, id := range ids {
@@ -159,7 +160,7 @@ func (s *Service) SearchThumbnail(ctx context.Context, youtubeID string) ([]byte
 	b, err := s.d.Thumbs.Thumbnail(ctx, youtubeID)
 	if err != nil {
 		// The source's errors carry no URL.
-		s.d.Log.Warn("curation: search thumbnail fetch failed", "err", err)
+		s.d.Log.WarnContext(ctx, "curation: search thumbnail fetch failed", "error_class", errclass.Of(err))
 		return nil, ErrThumbnailUnavailable
 	}
 	return b, nil

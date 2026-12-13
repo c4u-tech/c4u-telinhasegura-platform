@@ -9,6 +9,7 @@ package staff
 import (
 	"context"
 	"errors"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"slices"
 	"strconv"
 	"strings"
@@ -132,6 +133,6 @@ func (s *Service) sheetOf(ctx context.Context, id string) (AccountSheet, error) 
 // without the address and changes nothing.
 func (s *Service) notify(ctx context.Context, m mail.Message) {
 	if err := s.d.Mail.Send(context.WithoutCancel(ctx), m); err != nil {
-		s.d.Log.Error("staff: suspension notice not sent", "err", err)
+		s.d.Log.ErrorContext(ctx, "staff: suspension notice not sent", "error_class", errclass.Of(err))
 	}
 }

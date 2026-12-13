@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"log/slog"
 	"net"
 	"net/http"
@@ -63,18 +64,18 @@ func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	flush, err := telemetry.Setup(context.Background())
 	if err != nil {
-		log.Error("telemetry setup failed", "err", err)
+		log.Error("telemetry setup failed", "error_class", errclass.Of(err))
 		os.Exit(1)
 	}
 	serveErr := serve(log)
 	// The HTTP server has stopped by now: flush what the providers still hold.
 	flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	if err := flush(flushCtx); err != nil {
-		log.Warn("telemetry flush failed", "err", err)
+		log.Warn("telemetry flush failed", "error_class", errclass.Of(err))
 	}
 	cancel()
 	if serveErr != nil {
-		log.Error("api stopped", "err", serveErr)
+		log.Error("api stopped", "error_class", errclass.Of(serveErr))
 		os.Exit(1)
 	}
 }

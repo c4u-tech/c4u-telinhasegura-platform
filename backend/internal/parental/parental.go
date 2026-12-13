@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"io"
 	"log/slog"
 	"time"
@@ -128,7 +129,7 @@ func (s *Service) rand() io.Reader {
 func (s *Service) notify(ctx context.Context, e audit.Event, msgs ...mail.Message) {
 	for _, m := range msgs {
 		if err := s.d.Mail.Send(ctx, m); err != nil {
-			s.d.Log.Error("parental: notice not sent", "event", string(e), "err", err)
+			s.d.Log.ErrorContext(ctx, "parental: notice not sent", "event", string(e), "error_class", errclass.Of(err))
 		}
 	}
 }

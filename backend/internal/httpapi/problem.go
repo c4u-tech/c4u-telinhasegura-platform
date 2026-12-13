@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"net/http"
 	"strconv"
 	"time"
@@ -334,7 +335,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, session.ErrNotFound):
 		writeProblem(w, newProblem(http.StatusNotFound, "not_found"))
 	default:
-		s.Log.Error("request failed", "err", err)
+		s.Log.Error("request failed", "error_class", errclass.Of(err))
 		writeProblem(w, newProblem(http.StatusInternalServerError, "internal"))
 	}
 }

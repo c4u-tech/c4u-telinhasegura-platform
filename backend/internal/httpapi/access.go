@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"net/http"
 
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/accesslog"
@@ -25,6 +26,6 @@ func (s *Server) recordAccess(r *http.Request, e accesslog.Entry) {
 	e.IP = s.clientIP(r)
 	e.Port = clientip.Port(r.RemoteAddr, r.Header.Get("X-Real-Port"), s.TrustedProxies)
 	if err := s.Access.Record(r.Context(), e); err != nil {
-		s.Log.Warn("access log: record failed", "err", err)
+		s.Log.WarnContext(r.Context(), "access log: record failed", "error_class", errclass.Of(err))
 	}
 }

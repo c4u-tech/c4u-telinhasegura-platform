@@ -3,6 +3,7 @@ package curation
 import (
 	"context"
 	"errors"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -44,7 +45,7 @@ func (s *Service) Suggest(ctx context.Context, accountID, link string) (Video, b
 	}
 	if err != nil {
 		// The source's errors carry neither the key nor the URL.
-		s.d.Log.Error("curation: video source failed", "err", err)
+		s.d.Log.ErrorContext(ctx, "curation: video source failed", "error_class", errclass.Of(err))
 		return Video{}, false, ErrSourceUnavailable
 	}
 	if reason := s.refusal(m); reason != "" {

@@ -176,8 +176,8 @@ func TestSuggestWhileTheSourceIsUnavailable(t *testing.T) {
 	if _, _, err := f.svc.Suggest(ctx, ana, link); !errors.Is(err, curation.ErrSourceUnavailable) {
 		t.Fatalf("source down: %v", err)
 	}
-	if !strings.Contains(f.logs.String(), "boom") {
-		t.Fatal("the failure was not logged")
+	if !strings.Contains(f.logs.String(), "error_class=other") || strings.Contains(f.logs.String(), "boom") {
+		t.Fatal("the failure was not logged as a class")
 	}
 	if strings.Contains(f.logs.String(), "youtube.com") || strings.Contains(f.logs.String(), ytID) {
 		t.Fatalf("the log carries the link: %s", f.logs)

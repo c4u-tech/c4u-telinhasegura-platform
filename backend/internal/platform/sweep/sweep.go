@@ -5,6 +5,7 @@ package sweep
 
 import (
 	"context"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"log/slog"
 	"time"
 )
@@ -25,7 +26,7 @@ func Run(ctx context.Context, tick <-chan time.Time, log *slog.Logger, jobs ...J
 				return
 			}
 			if err := runJob(ctx, j, log); err != nil {
-				log.Error("sweep: job failed", "job", j.Name, "err", err)
+				log.ErrorContext(ctx, "sweep: job failed", "job", j.Name, "error_class", errclass.Of(err))
 			}
 		}
 		select {

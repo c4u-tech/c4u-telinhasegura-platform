@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"io"
 	"mime"
 	"net/http"
@@ -120,7 +121,7 @@ func (s *Service) thumbnail(ctx context.Context, v Video) ([]byte, error) {
 	}
 	if b, err = s.d.Thumbs.Thumbnail(ctx, v.YouTubeID); err != nil {
 		// The source's errors carry no URL.
-		s.d.Log.Warn("curation: thumbnail fetch failed", "video", v.ID, "err", err)
+		s.d.Log.WarnContext(ctx, "curation: thumbnail fetch failed", "video", v.ID, "error_class", errclass.Of(err))
 		return nil, ErrThumbnailUnavailable
 	}
 	if _, err := s.d.Pool.Exec(ctx, `INSERT INTO video_thumbnails (video_id, bytes, fetched_at) VALUES ($1::uuid, $2, $3)
