@@ -17,7 +17,8 @@ func New(w io.Writer) *slog.Logger {
 	return slog.New(traceHandler{slog.NewJSONHandler(w, nil)})
 }
 
-// traceHandler adds the span ids of the call's context to every record.
+// traceHandler adds the span ids of the call's context to every record. Under
+// WithGroup the ids land inside the group, like any attribute added after it.
 type traceHandler struct{ slog.Handler }
 
 func (h traceHandler) Handle(ctx context.Context, record slog.Record) error {

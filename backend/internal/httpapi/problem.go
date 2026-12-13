@@ -335,7 +335,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, session.ErrNotFound):
 		writeProblem(w, newProblem(http.StatusNotFound, "not_found"))
 	default:
-		s.Log.Error("request failed", "error_class", errclass.Of(err))
+		s.Log.ErrorContext(requestContext(w), "request failed", "error_class", errclass.Of(err))
 		writeProblem(w, newProblem(http.StatusInternalServerError, "internal"))
 	}
 }
