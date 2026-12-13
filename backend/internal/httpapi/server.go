@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/curation"
@@ -44,6 +45,8 @@ type Server struct {
 	AppleAndroidPackage string // empty: Apple is off
 
 	Version string // the build, reported by /livez; empty reads as dev
+
+	shuttingDown atomic.Bool // set by BeginShutdown; /readyz then answers 503
 }
 
 func (s *Server) Handler() http.Handler {
@@ -57,11 +60,21 @@ func (s *Server) Handler() http.Handler {
 	return s.cors(mux)
 }
 
-// healthTimeout bounds the database ping of /healthz.
+// healthTimeout bounds the database ping of /readyz.
 const healthTimeout = 2 * time.Second
 
-// health is for outside monitoring: it reports whether the database answers.
-func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+// health is for outside monitoring: the process answers, with no I/O.
+func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusOK)
+}
+
+// ready reports whether this instance should receive traffic: not shutting
+// down, and the database answers a ping within healthTimeout.
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
+	if s.shuttingDown.Load() {
+		writeProblem(w, newProblem(http.StatusServiceUnavailable, "unavailable"))
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), healthTimeout)
 	defer cancel()
 	if err := s.Pool.Ping(ctx); err != nil {
@@ -70,6 +83,10 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusOK)
 }
+
+// BeginShutdown makes /readyz answer 503 from now on, so the instance is
+// taken out of rotation before the server stops accepting connections.
+func (s *Server) BeginShutdown() { s.shuttingDown.Store(true) }
 
 // live is the container's liveness: the process answers, with no I/O, so a
 // database blip never gets the container killed.
