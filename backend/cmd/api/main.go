@@ -27,6 +27,7 @@ import (
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/mail"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/ratelimit"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/sweep"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/telemetry"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/privacy"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/screentime"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/session"
@@ -60,8 +61,20 @@ func main() {
 		return
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := serve(log); err != nil {
-		log.Error("api stopped", "err", err)
+	flush, err := telemetry.Setup(context.Background())
+	if err != nil {
+		log.Error("telemetry setup failed", "err", err)
+		os.Exit(1)
+	}
+	serveErr := serve(log)
+	// The HTTP server has stopped by now: flush what the providers still hold.
+	flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	if err := flush(flushCtx); err != nil {
+		log.Warn("telemetry flush failed", "err", err)
+	}
+	cancel()
+	if serveErr != nil {
+		log.Error("api stopped", "err", serveErr)
 		os.Exit(1)
 	}
 }

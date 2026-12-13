@@ -31,7 +31,7 @@ type Route struct {
 	SuspendedOK bool
 }
 
-type route struct {
+type routeEntry struct {
 	Route
 	h          http.HandlerFunc
 	reauth     bool // guardian, admin, moderator, staff: needs a re-authentication within 5 minutes
@@ -52,59 +52,59 @@ func (s *Server) Routes() []Route {
 }
 
 // routes is the only place a route is registered.
-func (s *Server) routes() []route {
-	public := func(p string, h http.HandlerFunc) route {
-		return route{Route: Route{Pattern: p, Kind: PublicRoute}, h: h}
+func (s *Server) routes() []routeEntry {
+	public := func(p string, h http.HandlerFunc) routeEntry {
+		return routeEntry{Route: Route{Pattern: p, Kind: PublicRoute}, h: h}
 	}
-	guardian := func(p string, h http.HandlerFunc) route {
-		return route{Route: Route{Pattern: p, Kind: GuardianRoute}, h: h}
+	guardian := func(p string, h http.HandlerFunc) routeEntry {
+		return routeEntry{Route: Route{Pattern: p, Kind: GuardianRoute}, h: h}
 	}
-	kid := func(p string, h http.HandlerFunc) route {
-		return route{Route: Route{Pattern: p, Kind: ChildRoute}, h: h}
+	kid := func(p string, h http.HandlerFunc) routeEntry {
+		return routeEntry{Route: Route{Pattern: p, Kind: ChildRoute}, h: h}
 	}
 	// kidConsented is a child route a paused child cannot reach; the
 	// unlock and the profile picker stay open so the device can leave it.
-	kidConsented := func(p string, h http.HandlerFunc) route {
-		return route{Route: Route{Pattern: p, Kind: ChildRoute}, h: h, consent: true}
+	kidConsented := func(p string, h http.HandlerFunc) routeEntry {
+		return routeEntry{Route: Route{Pattern: p, Kind: ChildRoute}, h: h, consent: true}
 	}
-	reauthed := func(p string, h http.HandlerFunc) route {
-		return route{Route: Route{Pattern: p, Kind: GuardianRoute}, h: h, reauth: true}
+	reauthed := func(p string, h http.HandlerFunc) routeEntry {
+		return routeEntry{Route: Route{Pattern: p, Kind: GuardianRoute}, h: h, reauth: true}
 	}
-	curator := func(p string, h http.HandlerFunc) route {
-		return route{Route: Route{Pattern: p, Kind: CuratorRoute}, h: h}
+	curator := func(p string, h http.HandlerFunc) routeEntry {
+		return routeEntry{Route: Route{Pattern: p, Kind: CuratorRoute}, h: h}
 	}
 	// curatorUndeclared is a curator route open before the curator terms
 	// are accepted: reading and accepting them.
-	curatorUndeclared := func(p string, h http.HandlerFunc) route {
-		return route{Route: Route{Pattern: p, Kind: CuratorRoute}, h: h, undeclared: true}
+	curatorUndeclared := func(p string, h http.HandlerFunc) routeEntry {
+		return routeEntry{Route: Route{Pattern: p, Kind: CuratorRoute}, h: h, undeclared: true}
 	}
-	admin := func(p string, h http.HandlerFunc) route {
-		return route{Route: Route{Pattern: p, Kind: AdminRoute}, h: h}
+	admin := func(p string, h http.HandlerFunc) routeEntry {
+		return routeEntry{Route: Route{Pattern: p, Kind: AdminRoute}, h: h}
 	}
-	adminReauthed := func(p string, h http.HandlerFunc) route {
-		return route{Route: Route{Pattern: p, Kind: AdminRoute}, h: h, reauth: true}
+	adminReauthed := func(p string, h http.HandlerFunc) routeEntry {
+		return routeEntry{Route: Route{Pattern: p, Kind: AdminRoute}, h: h, reauth: true}
 	}
-	staffRoute := func(p string, h http.HandlerFunc) route {
-		return route{Route: Route{Pattern: p, Kind: StaffRoute}, h: h}
+	staffRoute := func(p string, h http.HandlerFunc) routeEntry {
+		return routeEntry{Route: Route{Pattern: p, Kind: StaffRoute}, h: h}
 	}
-	staffReauthed := func(p string, h http.HandlerFunc) route {
-		return route{Route: Route{Pattern: p, Kind: StaffRoute}, h: h, reauth: true}
+	staffReauthed := func(p string, h http.HandlerFunc) routeEntry {
+		return routeEntry{Route: Route{Pattern: p, Kind: StaffRoute}, h: h, reauth: true}
 	}
-	moderator := func(p string, h http.HandlerFunc) route {
-		return route{Route: Route{Pattern: p, Kind: ModeratorRoute}, h: h}
+	moderator := func(p string, h http.HandlerFunc) routeEntry {
+		return routeEntry{Route: Route{Pattern: p, Kind: ModeratorRoute}, h: h}
 	}
-	moderatorReauthed := func(p string, h http.HandlerFunc) route {
-		return route{Route: Route{Pattern: p, Kind: ModeratorRoute}, h: h, reauth: true}
+	moderatorReauthed := func(p string, h http.HandlerFunc) routeEntry {
+		return routeEntry{Route: Route{Pattern: p, Kind: ModeratorRoute}, h: h, reauth: true}
 	}
 	// suspendedOK puts a guardian or session route on a suspended
 	// account's allow-list. What stays open is signing out, the
 	// re-authentication, the export and the erasure, with an owner's
 	// required steps (LGPD art. 18).
-	suspendedOK := func(rt route) route {
+	suspendedOK := func(rt routeEntry) routeEntry {
 		rt.SuspendedOK = true
 		return rt
 	}
-	return []route{
+	return []routeEntry{
 		{Route: Route{Pattern: "GET /healthz", Kind: PublicRoute}, h: s.health, bare: true},
 		{Route: Route{Pattern: "GET /readyz", Kind: PublicRoute}, h: s.ready, bare: true},
 		{Route: Route{Pattern: "GET /livez", Kind: PublicRoute}, h: s.live, bare: true},
@@ -253,7 +253,7 @@ func (s *Server) routes() []route {
 	}
 }
 
-func (s *Server) wrap(r route) http.HandlerFunc {
+func (s *Server) wrap(r routeEntry) http.HandlerFunc {
 	switch r.Kind {
 	case GuardianRoute:
 		if r.reauth {
