@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // observe installs in-memory providers as the globals (otelhttp reads them
@@ -86,6 +87,9 @@ func TestARequestMakesOneServerSpanAndOneDurationPoint(t *testing.T) {
 	got := spans.GetSpans()
 	if len(got) != 1 {
 		t.Fatalf("%d spans, want 1", len(got))
+	}
+	if got[0].SpanKind != trace.SpanKindServer {
+		t.Errorf("span kind %v, want server", got[0].SpanKind)
 	}
 	var rm metricdata.ResourceMetrics
 	if err := reader.Collect(context.Background(), &rm); err != nil {

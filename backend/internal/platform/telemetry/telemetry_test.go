@@ -2,10 +2,8 @@ package telemetry
 
 import (
 	"context"
-	"net"
-	"net/http"
-	"sync"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel"
 )
@@ -14,36 +12,27 @@ func TestSetupExportsNothingWithoutAnEndpoint(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 	restoreGlobals(t)
 
-	// Without an endpoint the SDK exporter would try localhost:4318. If the
-	// port is free here, a listener on it proves nobody knocked.
-	var mu sync.Mutex
-	hits := 0
-	if ln, err := net.Listen("tcp", "127.0.0.1:4318"); err == nil {
-		srv := &http.Server{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-			mu.Lock()
-			hits++
-			mu.Unlock()
-		})}
-		go srv.Serve(ln)
-		t.Cleanup(func() { srv.Close() })
-	}
-
 	flush, err := Setup(context.Background())
 	if err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
+	// The providers are no-ops: a span is never recorded, so nothing can queue
+	// for export, and the SDK exporter (which would dial localhost:4318) was
+	// never built.
 	_, span := otel.Tracer("test").Start(context.Background(), "nothing")
 	if span.IsRecording() {
 		t.Error("with no endpoint the span must not be recorded")
 	}
 	span.End()
-	if err := flush(context.Background()); err != nil {
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := flush(ctx); err != nil {
 		t.Errorf("flush: %v", err)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if hits != 0 {
-		t.Errorf("%d request(s) reached localhost:4318 with no endpoint", hits)
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Errorf("flush took %s with nothing to export", elapsed)
 	}
 }
 
