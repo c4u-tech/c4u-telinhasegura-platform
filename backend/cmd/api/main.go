@@ -34,7 +34,7 @@ import (
 )
 
 // version is the build, set with -ldflags "-X main.version=<sha>" and
-// reported by /livez.
+// reported by /livez and /v1/version.
 var version = "dev"
 
 const usage = "usage: api | api healthcheck | api migrate"

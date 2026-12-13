@@ -2,7 +2,7 @@
 # The API image's smoke test,
 # run by CI's image job and by hand. It checks the image user is a number,
 # starts it against Postgres, waits for the image's own healthcheck, checks
-# /livez reports the expected version, and that SIGTERM drains cleanly.
+# /v1/version reports the expected version, and that SIGTERM drains cleanly.
 # usage: DATABASE_URL=... scripts/image-smoke.sh <image> <version>
 # DATABASE_URL must reach Postgres from inside the container:
 # host.docker.internal is mapped to the host.
@@ -32,10 +32,10 @@ until docker exec "$c" /api healthcheck 2>/dev/null; do
   sleep 1
 done
 
-body="$(curl -fsS "http://127.0.0.1:$port/livez")" || fail "/livez did not answer"
+body="$(curl -fsS "http://127.0.0.1:$port/v1/version")" || fail "/v1/version did not answer"
 case "$body" in
   *"\"version\":\"$version\""*) ;;
-  *) fail "/livez answered $body, want version $version" ;;
+  *) fail "/v1/version answered $body, want version $version" ;;
 esac
 
 # PID 1 is the API, so SIGTERM reaches the drain and the

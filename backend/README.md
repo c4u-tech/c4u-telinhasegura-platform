@@ -128,6 +128,9 @@ Health:
 
 - `GET /livez`: the process answers, with no I/O, and reports the build
   (`{"version":"<sha>"}`, `dev` in a local build).
+- `GET /v1/version`: the running version, `{"version":"<sha>"}`: the
+  `service.version` in `OTEL_RESOURCE_ATTRIBUTES` when the environment sets
+  one, else the build value, else `dev`. Public, on the per-IP budget.
 - `GET /healthz`: the process answers, with no I/O and no database; an
   empty 200. The container's `HEALTHCHECK` runs `api healthcheck`, which
   asks it on `127.0.0.1:<the port the API listens on>` with a 2 s
@@ -166,7 +169,7 @@ API needs a direct connection to Postgres, not a transaction-mode pooler.
 
 `backend/Dockerfile` builds `api` (the entrypoint) and `admin` into a
 distroless, non-root image; `VERSION` sets what `/livez`
-reports. From the repository root:
+and `/v1/version` report. From the repository root:
 
 ```bash
 docker build --build-arg VERSION=$(git rev-parse HEAD) -t telinhasegura-api backend
