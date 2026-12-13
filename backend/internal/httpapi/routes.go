@@ -106,6 +106,7 @@ func (s *Server) routes() []route {
 	}
 	return []route{
 		{Route: Route{Pattern: "GET /healthz", Kind: PublicRoute}, h: s.health, bare: true},
+		{Route: Route{Pattern: "GET /readyz", Kind: PublicRoute}, h: s.ready, bare: true},
 		{Route: Route{Pattern: "GET /livez", Kind: PublicRoute}, h: s.live, bare: true},
 		public("POST /v1/accounts", s.signUp),
 		public("POST /v1/email-verifications", s.resendVerification),

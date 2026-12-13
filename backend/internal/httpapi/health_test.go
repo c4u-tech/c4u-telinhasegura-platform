@@ -91,13 +91,48 @@ func TestLivezReportsTheVersionWithoutTheDatabase(t *testing.T) {
 	}
 }
 
-func TestHealthzGivesUpOnAHangingDatabase(t *testing.T) {
+func TestHealthzIsOKWithoutTheDatabase(t *testing.T) {
 	srv := &httpapi.Server{Pool: silentPool(t), Log: slog.New(slog.DiscardHandler)}
 	start := time.Now()
 	rec := get(srv.Handler(), "/healthz")
+	if rec.Code != http.StatusOK || time.Since(start) > 500*time.Millisecond {
+		t.Fatalf("status %d after %s, want 200 at once", rec.Code, time.Since(start))
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("body %q, want empty", rec.Body)
+	}
+}
+
+func TestReadyzIsOKWhenTheDatabaseAnswers(t *testing.T) {
+	srv := &httpapi.Server{Pool: dbtest.New(t), Log: slog.New(slog.DiscardHandler)}
+	rec := get(srv.Handler(), "/readyz")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200", rec.Code)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("body %q, want empty", rec.Body)
+	}
+}
+
+func TestReadyzIsUnavailableWhenTheDatabaseHangs(t *testing.T) {
+	srv := &httpapi.Server{Pool: silentPool(t), Log: slog.New(slog.DiscardHandler)}
+	start := time.Now()
+	rec := get(srv.Handler(), "/readyz")
 	if took := time.Since(start); took < 1500*time.Millisecond || took > 3*time.Second {
 		t.Fatalf("answered after %s, want about 2s", took)
 	}
+	if rec.Code != http.StatusServiceUnavailable || !bytes.Contains(rec.Body.Bytes(), []byte(`"unavailable"`)) {
+		t.Fatalf("status %d %s, want 503 unavailable", rec.Code, rec.Body)
+	}
+}
+
+func TestReadyzIsUnavailableWhileShuttingDown(t *testing.T) {
+	srv := &httpapi.Server{Pool: dbtest.New(t), Log: slog.New(slog.DiscardHandler)}
+	if rec := get(srv.Handler(), "/readyz"); rec.Code != http.StatusOK {
+		t.Fatalf("before shutdown: status %d, want 200", rec.Code)
+	}
+	srv.BeginShutdown()
+	rec := get(srv.Handler(), "/readyz")
 	if rec.Code != http.StatusServiceUnavailable || !bytes.Contains(rec.Body.Bytes(), []byte(`"unavailable"`)) {
 		t.Fatalf("status %d %s, want 503 unavailable", rec.Code, rec.Body)
 	}
