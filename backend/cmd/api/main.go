@@ -25,6 +25,7 @@ import (
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/db"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/idtoken"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/logging"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/mail"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/ratelimit"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/sweep"
@@ -61,7 +62,7 @@ func main() {
 		}
 		return
 	}
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	log := logging.New(os.Stdout)
 	flush, err := telemetry.Setup(context.Background())
 	if err != nil {
 		log.Error("telemetry setup failed", "error_class", errclass.Of(err))

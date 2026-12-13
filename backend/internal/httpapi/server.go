@@ -63,7 +63,9 @@ func (s *Server) Handler() http.Handler {
 	})
 	// The instrumentation is the outermost layer. Health probes make no span and
 	// no metric: they arrive every few seconds and say nothing about traffic.
-	return otelhttp.NewHandler(withRoute(s.cors(mux)), "http.server",
+	// The request log is next: inside it, so its line carries the span's ids,
+	// and outside the CORS layer, so a preflight is logged too.
+	return otelhttp.NewHandler(s.requestLog(withRoute(s.cors(mux))), "http.server",
 		otelhttp.WithFilter(func(r *http.Request) bool { return !isHealth(r) }))
 }
 
