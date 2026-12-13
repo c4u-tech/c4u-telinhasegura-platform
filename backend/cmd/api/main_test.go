@@ -30,11 +30,11 @@ func probed(t *testing.T, addr string, h http.HandlerFunc) func(string) string {
 }
 
 func ok(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/healthz" {
+	if r.URL.Path != "/healthz" || r.Method != http.MethodGet {
 		http.NotFound(w, r)
 		return
 	}
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(http.StatusOK) // an empty 200: the body is not part of the contract
 }
 
 func TestHealthcheckPassesOnALiveAPI(t *testing.T) {
@@ -46,15 +46,7 @@ func TestHealthcheckPassesOnALiveAPI(t *testing.T) {
 }
 
 func TestHealthcheckPassesOnAnEmptyOK(t *testing.T) {
-	// /healthz answers an empty 200: the body is not part of the contract.
-	empty := probed(t, ":PORT", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/healthz" || r.Method != http.MethodGet {
-			http.NotFound(w, r)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	})
-	if err := healthcheck(context.Background(), empty); err != nil {
+	if err := healthcheck(context.Background(), probed(t, ":PORT", ok)); err != nil {
 		t.Fatal(err)
 	}
 }
