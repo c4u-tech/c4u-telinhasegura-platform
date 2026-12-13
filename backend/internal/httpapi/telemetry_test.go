@@ -39,16 +39,21 @@ func observe(t *testing.T) (*tracetest.InMemoryExporter, *sdkmetric.ManualReader
 	return spans, reader
 }
 
-func serve(t *testing.T, method, target string) {
+func serve(t *testing.T, method, target string, headers ...string) {
 	t.Helper()
 	srv := &httpapi.Server{
-		Pool:          dbtest.New(t),
-		Log:           slog.New(slog.DiscardHandler),
-		Version:       "test",
-		IPLimiter:     ratelimit.New(100, time.Minute, time.Now),
-		RedeemLimiter: ratelimit.New(100, time.Minute, time.Now),
+		Pool:           dbtest.New(t),
+		Log:            slog.New(slog.DiscardHandler),
+		Version:        "test",
+		AllowedOrigins: []string{"https://app.test"},
+		IPLimiter:      ratelimit.New(100, time.Minute, time.Now),
+		RedeemLimiter:  ratelimit.New(100, time.Minute, time.Now),
 	}
-	srv.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, target, nil))
+	req := httptest.NewRequest(method, target, nil)
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	srv.Handler().ServeHTTP(httptest.NewRecorder(), req)
 }
 
 // metricNames lists every metric the reader collects, with the attribute
@@ -164,6 +169,46 @@ func TestAnUnknownPathLeavesNoRawPathInTheSpan(t *testing.T) {
 	for _, v := range values {
 		if strings.Contains(v, "nope") || strings.Contains(v, "zzz") {
 			t.Errorf("a metric label carries the raw path: %q", v)
+		}
+	}
+}
+
+func TestAPreflightSpanLeavesNoRawPathOrQuery(t *testing.T) {
+	spans, _ := observe(t)
+	serve(t, http.MethodOptions, "/v1/sessions/0123-secret-id?token=zzz",
+		"Origin", "https://app.test", "Access-Control-Request-Method", "DELETE")
+
+	got := spans.GetSpans()
+	if len(got) != 1 {
+		t.Fatalf("%d spans, want 1", len(got))
+	}
+	for _, kv := range got[0].Attributes {
+		v := kv.Value.Emit()
+		if strings.Contains(v, "0123-secret-id") || strings.Contains(v, "/v1/sessions") || strings.Contains(v, "zzz") {
+			t.Errorf("attribute %s = %q carries the raw path, id or query", kv.Key, v)
+		}
+	}
+}
+
+func TestAnUnknownPathLeavesNoRouteLabelOnTheMetric(t *testing.T) {
+	_, reader := observe(t)
+	serve(t, http.MethodGet, "/nope/abc")
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			h, ok := m.Data.(metricdata.Histogram[float64])
+			if !ok {
+				continue
+			}
+			for _, dp := range h.DataPoints {
+				if v, ok := dp.Attributes.Value("http.route"); ok && v.Emit() != "" {
+					t.Errorf("%s carries http.route = %q for an unmatched path", m.Name, v.Emit())
+				}
+			}
 		}
 	}
 }
