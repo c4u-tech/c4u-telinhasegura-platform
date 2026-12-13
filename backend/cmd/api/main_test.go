@@ -165,6 +165,10 @@ func TestAStartupFailureLogsItsStageAndTheTextOnlyForConfig(t *testing.T) {
 		t.Fatalf("db attrs %v, want %v", got, want)
 	}
 
+	if got := stopAttrs(&stageError{stage: "shutdown", err: errors.New("drain")}); !reflect.DeepEqual(got, []any{"stage", "shutdown", "error_class", "other"}) {
+		t.Fatalf("shutdown attrs %v", got)
+	}
+
 	if got := stopAttrs(errors.New("unstaged")); !reflect.DeepEqual(got, []any{"stage", "unknown", "error_class", "other"}) {
 		t.Fatalf("unstaged attrs %v", got)
 	}

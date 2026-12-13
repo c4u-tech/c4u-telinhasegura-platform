@@ -79,7 +79,7 @@ func (s *Service) searchYouTube(ctx context.Context, q string) ([]Metadata, erro
 	}
 	ids, err := s.d.Search.Search(ctx, q)
 	if err != nil {
-		// The source builds its errors from a sentinel and a status, never the transport error.
+		// The source returns a sentinel plus fixed text, a status code or a JSON decode error: no URL, key or query.
 		s.d.Log.ErrorContext(ctx, "curation: search source failed", "err", err)
 		if errors.Is(err, ErrSearchQuota) {
 			// YouTube's own quota is spent: ask no more until it renews.
@@ -98,7 +98,7 @@ func (s *Service) searchYouTube(ctx context.Context, q string) ([]Metadata, erro
 		// A fixed message: the batch error names no item.
 		s.d.Log.WarnContext(ctx, "curation: search results partly unreadable", "err", err)
 	} else if err != nil {
-		// The source builds its errors from a sentinel and a status, never the transport error.
+		// The source returns a sentinel plus fixed text, a status code or a JSON decode error: no URL, key or query.
 		s.d.Log.ErrorContext(ctx, "curation: video source failed", "err", err)
 		return nil, &SearchUnavailableError{}
 	}

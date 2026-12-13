@@ -156,8 +156,10 @@ func atStage(stage string, err error) error { return &stageError{stage: stage, e
 
 // stopAttrs are the log fields of a failed serve: the stage and the class
 // of the error, and its text only for the configuration stage. Those
-// messages are authored in config/ and name a variable, never its value;
-// the others (database, listener) can carry a host, a user or SQL.
+// messages are authored in config/: they name the variable and may echo a
+// number, a duration or a date of a non-secret setting, never an address,
+// a URL, a key or an e-mail. The other stages (database, listener) can
+// carry a host, a user or SQL.
 func stopAttrs(err error) []any {
 	var se *stageError
 	if !errors.As(err, &se) {
@@ -388,7 +390,10 @@ func serve(log *slog.Logger) error {
 	} else {
 		log.Warn("mail: worker still sending at shutdown; the lease will retry it")
 	}
-	return drainErr
+	if drainErr != nil {
+		return atStage("shutdown", drainErr)
+	}
+	return nil
 }
 
 // waitFor reports whether done closed within d.

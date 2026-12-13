@@ -35,8 +35,7 @@ func (s *Service) ReportUnavailable(ctx context.Context, c Child, videoID string
 	switch {
 	case errors.Is(err, ErrVideoNotFound):
 	case err != nil:
-		// The source's errors carry neither the key nor the URL.
-		// The source builds its errors from a sentinel and a status, never the transport error.
+		// The source returns a sentinel plus fixed text, a status code or a JSON decode error: no URL, key or query.
 		s.d.Log.ErrorContext(ctx, "curation: video source failed", "err", err)
 		return nil
 	case s.refusal(m) == "":
