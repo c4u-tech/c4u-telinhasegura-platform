@@ -105,8 +105,12 @@ func TestHealthzIsOKWithoutTheDatabase(t *testing.T) {
 
 func TestReadyzIsOKWhenTheDatabaseAnswers(t *testing.T) {
 	srv := &httpapi.Server{Pool: dbtest.New(t), Log: slog.New(slog.DiscardHandler)}
-	if rec := get(srv.Handler(), "/readyz"); rec.Code != http.StatusOK {
+	rec := get(srv.Handler(), "/readyz")
+	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200", rec.Code)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("body %q, want empty", rec.Body)
 	}
 }
 
@@ -124,6 +128,9 @@ func TestReadyzIsUnavailableWhenTheDatabaseHangs(t *testing.T) {
 
 func TestReadyzIsUnavailableWhileShuttingDown(t *testing.T) {
 	srv := &httpapi.Server{Pool: dbtest.New(t), Log: slog.New(slog.DiscardHandler)}
+	if rec := get(srv.Handler(), "/readyz"); rec.Code != http.StatusOK {
+		t.Fatalf("before shutdown: status %d, want 200", rec.Code)
+	}
 	srv.BeginShutdown()
 	rec := get(srv.Handler(), "/readyz")
 	if rec.Code != http.StatusServiceUnavailable || !bytes.Contains(rec.Body.Bytes(), []byte(`"unavailable"`)) {
