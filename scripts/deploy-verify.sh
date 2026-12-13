@@ -1,8 +1,8 @@
 #!/bin/sh
-# Verifies a deploy: the API's /v1/version
-# reports the deployed revision, the web app's /config.json names its
-# environment's API, the site answers. CapRover deploys detached, so each
-# check retries (VERIFY_TRIES x VERIFY_PAUSE s, 3 minutes by default).
+# Verifies a deploy: the API's /v1/version reports the deployed revision,
+# the web app's /config.json names its environment's API, the site answers.
+# The platform deploys detached, so each check
+# retries (VERIFY_TRIES x VERIFY_PAUSE s, 3 minutes by default).
 # usage: scripts/deploy-verify.sh <stg|prd> <api-revision> <component>...
 set -eu
 fail() {

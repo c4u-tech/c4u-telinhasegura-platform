@@ -169,7 +169,7 @@ API needs a direct connection to Postgres, not a transaction-mode pooler.
 
 `backend/Dockerfile` builds `api` (the entrypoint) and `admin` into a
 distroless, non-root image; `VERSION` sets what `/livez`
-reports. From the repository root:
+and `/v1/version` report. From the repository root:
 
 ```bash
 docker build --build-arg VERSION=$(git rev-parse HEAD) -t telinhasegura-api backend

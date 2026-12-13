@@ -8,7 +8,8 @@ import (
 
 // resolveVersion is the version the process is running: the service.version
 // in OTEL_RESOURCE_ATTRIBUTES when the environment sets a non-empty one,
-// else the build value, else "dev". lookup is os.LookupEnv in production.
+// else the build value, else "dev". The value is returned as written,
+// without percent-decoding. lookup is os.LookupEnv in production.
 func resolveVersion(build string, lookup func(string) (string, bool)) string {
 	if attrs, ok := lookup("OTEL_RESOURCE_ATTRIBUTES"); ok {
 		for _, pair := range strings.Split(attrs, ",") {

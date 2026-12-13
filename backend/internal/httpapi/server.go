@@ -44,7 +44,7 @@ type Server struct {
 
 	AppleAndroidPackage string // empty: Apple is off
 
-	Version string // the build, reported by /livez; empty reads as dev
+	Version string // the build, reported by /livez and /v1/version; empty reads as dev
 
 	shuttingDown atomic.Bool // set by BeginShutdown; /readyz then answers 503
 }
