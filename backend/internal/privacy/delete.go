@@ -3,10 +3,10 @@ package privacy
 import (
 	"context"
 	"errors"
-	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/appleid"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/audit"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/idtoken"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/mail"
 	"github.com/jackc/pgx/v5"

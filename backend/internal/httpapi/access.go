@@ -2,11 +2,11 @@ package httpapi
 
 import (
 	"context"
-	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"net/http"
 
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/accesslog"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/clientip"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 )
 
 // AccessRecorder keeps the record of each use of the service that the law

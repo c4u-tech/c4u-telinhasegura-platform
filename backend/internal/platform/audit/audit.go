@@ -5,12 +5,13 @@ package audit
 import (
 	"context"
 	"encoding/json"
-	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 )
 
 type Event string

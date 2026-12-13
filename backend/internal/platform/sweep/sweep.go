@@ -5,9 +5,10 @@ package sweep
 
 import (
 	"context"
-	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"log/slog"
 	"time"
+
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 )
 
 // Job is one named periodic task. A job that returns an error or panics

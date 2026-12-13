@@ -4,12 +4,13 @@ package identity
 
 import (
 	"context"
-	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"log/slog"
 	"strings"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 )
 
 // NIST SP 800-63B-4: 15 minimum when the password is the only factor; the

@@ -7,11 +7,11 @@ package family
 import (
 	"context"
 	"errors"
-	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"log/slog"
 	"time"
 
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/audit"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/legal"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/mail"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/ratelimit"

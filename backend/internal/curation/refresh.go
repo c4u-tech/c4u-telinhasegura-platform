@@ -3,7 +3,6 @@ package curation
 import (
 	"context"
 	"errors"
-	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"time"
 
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/audit"
@@ -70,7 +69,7 @@ func (s *Service) refreshBatch(ctx context.Context) (selected, stamped int, err 
 				skip[id] = true
 			}
 		} else if err != nil {
-			s.d.Log.ErrorContext(ctx, "curation: video source failed", "error_class", errclass.Of(err)) // carries neither key nor URL
+			s.d.Log.ErrorContext(ctx, "curation: video source failed", "err", err) // carries neither key nor URL
 			return err
 		}
 		for _, x := range batch {
