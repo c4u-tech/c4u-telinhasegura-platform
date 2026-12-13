@@ -1,5 +1,5 @@
 #!/bin/sh
-# Verifies a deploy: the API's /livez
+# Verifies a deploy: the API's /v1/version
 # reports the deployed revision, the web app's /config.json names its
 # environment's API, the site answers. CapRover deploys detached, so each
 # check retries (VERIFY_TRIES x VERIFY_PAUSE s, 3 minutes by default).
@@ -44,7 +44,7 @@ check() {
 
 for c in "$@"; do
   case "$c" in
-    api) check api "$api/livez" "\"version\":\"$revision\"" ;;
+    api) check api "$api/v1/version" "\"version\":\"$revision\"" ;;
     web) check web "$web/config.json" "\"apiBaseUrl\":\"$api\"" ;;
     site) check site "$site/" "<html" ;;
     backup) echo "deploy-verify: backup has no endpoint; its heartbeat watches it" ;;
