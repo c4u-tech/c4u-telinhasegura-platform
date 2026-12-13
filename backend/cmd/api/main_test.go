@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -141,5 +144,36 @@ func TestMigrateReadsOnlyDatabaseURL(t *testing.T) {
 	err = migrate(context.Background(), only)
 	if err == nil || strings.Contains(err.Error(), "config:") || strings.Contains(err.Error(), "APP_BASE_URL") {
 		t.Fatalf("the address alone: %v, want a database error, not a settings one", err)
+	}
+}
+
+// A startup failure is logged with the stage it came from and a class; its
+// text only for the configuration stage, whose messages name a variable and
+// never a secret.
+func TestAStartupFailureLogsItsStageAndTheTextOnlyForConfig(t *testing.T) {
+	cfgErr := &stageError{stage: "config", err: errors.New("config: DATABASE_URL is required")}
+	got := stopAttrs(cfgErr)
+	want := []any{"stage", "config", "error_class", "other", "err", cfgErr.err}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("config attrs %v, want %v", got, want)
+	}
+
+	dbErr := &stageError{stage: "db_open", err: errors.New(`dial tcp db.internal:5432: user "app" refused`)}
+	got = stopAttrs(dbErr)
+	want = []any{"stage", "db_open", "error_class", "other"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("db attrs %v, want %v", got, want)
+	}
+
+	if got := stopAttrs(errors.New("unstaged")); !reflect.DeepEqual(got, []any{"stage", "unknown", "error_class", "other"}) {
+		t.Fatalf("unstaged attrs %v", got)
+	}
+}
+
+func TestServeNamesTheConfigStageWhenTheConfigurationIsIncomplete(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	var se *stageError
+	if err := serve(slog.New(slog.DiscardHandler)); !errors.As(err, &se) || se.stage != "config" {
+		t.Fatalf("serve returned %v, want a config stage error", err)
 	}
 }
