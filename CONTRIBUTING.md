@@ -40,9 +40,17 @@ run while you work.
 - [Conventional Commits](https://www.conventionalcommits.org/). CI lints
   the pull request title, which becomes the squash commit.
 - Branch off `dev` with a short-lived branch, open a pull request into
-  `dev` with green CI, and it is squash-merged. `dev` is promoted to `stg`
-  and `stg` to `prd` by merge commit, never a squash; releases are tagged
-  per component on `prd`.
+  `dev` with green CI, and it is squash-merged. Releases are tagged per
+  component on `dev`, by merging the release pull request release-please
+  keeps open there.
+- `dev` is promoted to `stg` by a pull request merged with a merge commit,
+  never a squash. A push to `stg` builds, publishes and checks every image,
+  and marks its commit `stg-proven`.
+- `prd` takes no pull request. It moves by a push of a commit `stg` already
+  has and proved: `git push origin <commit>:prd`. GitHub refuses a commit
+  without the `ci-ok` and `stg-proven` checks, so what reaches `prd` is
+  what staging ran. Nothing is merged back from `prd`: it never holds a
+  commit the other two lack.
 - One self-contained change per pull request, of at most about 400
   changed lines. If a pull request does two things, split it.
 

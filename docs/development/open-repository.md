@@ -44,7 +44,7 @@ Each step gives its command and the check that proves it. Do not go on until the
    rm key.pem
    ```
 
-   `release.yml` mints an installation token from them in both jobs, so the release and back-merge PRs start CI. Do not use a personal access token instead: its commits are not bot-authored, so `dco` would fail on them and `ci-ok` would block every release PR.
+   `release.yml` mints an installation token from them, so the release PRs start CI. Do not use a personal access token instead: its commits are not bot-authored, so `dco` would fail on them and `ci-ok` would block every release PR.
 
    Check: `gh variable list --repo c4u-tech/c4u-telinhasegura-platform` shows `RELEASE_APP_CLIENT_ID` and `gh secret list --repo c4u-tech/c4u-telinhasegura-platform` shows `RELEASE_APP_PRIVATE_KEY`.
 
@@ -55,7 +55,9 @@ Each step gives its command and the check that proves it. Do not go on until the
    gh api -X POST repos/c4u-tech/c4u-telinhasegura-platform/rulesets --input .github/rulesets/<branch>.json
    ```
 
-   Run the POST for each of `dev`, `stg` and `prd` that the list lacks.
+   Run the POST for each of `dev`, `stg` and `prd` that the list lacks. A ruleset that exists and differs from its file is updated in place: `gh api -X PUT repos/c4u-tech/c4u-telinhasegura-platform/rulesets/<id> --input .github/rulesets/<branch>.json`, with the id from `gh api repos/c4u-tech/c4u-telinhasegura-platform/rulesets`.
+
+   `prd` has no pull request rule. It requires two checks, `ci-ok` and `stg-proven`, and only a push to `stg` whose images were all built, published and checked writes the second: a commit staging never ran cannot be pushed to `prd`. `scripts/check-repo-settings.sh` reads the live rules and reports any gap against the three files.
 
    Check: `gh api repos/c4u-tech/c4u-telinhasegura-platform/rulesets --jq '.[].name'` lists `dev`, `stg` and `prd`.
 

@@ -1,4 +1,4 @@
-<!-- Title must be a Conventional Commit. Into dev: squash-merge (the title becomes the commit). Promotions dev → stg → prd and back-merges: merge commit, never squash. -->
+<!-- Title must be a Conventional Commit. Into dev: squash-merge (the title becomes the commit). Promotion dev → stg: merge commit, never squash. prd takes no pull request: it moves by a push of a commit stg proved. -->
 
 ## What
 

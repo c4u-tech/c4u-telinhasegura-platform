@@ -1,11 +1,12 @@
 #!/bin/sh
 # Checks, read-only, that GitHub enforces the branch model this repository
-# relies on. Feature branches merge into dev by squash; dev, stg and prd live
-# on and are promoted by merge commit. So the repository allows exactly those
-# two merge methods, and each environment branch carries the ruleset
-# committed in .github/rulesets/<branch>.json: no deletion, no force push, a
-# pull request limited to that file's merge methods, and the aggregate ci-ok
-# check required.
+# relies on. Feature branches merge into dev by squash, and dev is promoted
+# to stg by merge commit, so the repository allows exactly those two merge
+# methods. prd takes no pull request: it moves by a push of a commit stg
+# already has. Each environment branch carries the ruleset committed in
+# .github/rulesets/<branch>.json: no deletion, no force push, every check
+# that file requires, and a pull request limited to that file's merge
+# methods, or no pull request rule when the file has none.
 #
 # It never changes the repository: for each gap it prints the command that
 # closes it.
@@ -15,7 +16,6 @@
 set -u
 
 GH="${GH:-gh}"
-check="ci-ok"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 command -v jq >/dev/null 2>&1 || { echo "check-repo-settings: jq is required" >&2; exit 2; }
 command -v "$GH" >/dev/null 2>&1 || { echo "check-repo-settings: gh is required" >&2; exit 2; }
@@ -42,14 +42,17 @@ fi
 #    committed ruleset promises.
 for branch in dev stg prd; do
   file=".github/rulesets/$branch.json"
-  want="$(jq -c '[.rules[] | select(.type == "pull_request") | .parameters.allowed_merge_methods[]] | sort' "$root/$file")"
+  # null when the file asks for no pull request.
+  methods="$(jq -c '[.rules[] | select(.type == "pull_request") | .parameters.allowed_merge_methods | sort] | first' "$root/$file")"
+  checks="$(jq -c '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context]' "$root/$file")"
   if rules="$("$GH" api "repos/$repo/rules/branches/$branch" 2>/dev/null)" &&
-    printf '%s' "$rules" | jq -e --arg c "$check" --argjson want "$want" '
+    printf '%s' "$rules" | jq -e --argjson methods "$methods" --argjson checks "$checks" '
       any(.[]; .type == "deletion") and
       any(.[]; .type == "non_fast_forward") and
-      any(.[]; .type == "pull_request" and ((.parameters.allowed_merge_methods // []) | sort) == $want) and
-      any(.[]; .type == "required_status_checks" and
-        any(.parameters.required_status_checks[]; .context == $c))' >/dev/null 2>&1; then
+      (if $methods == null then all(.[]; .type != "pull_request")
+       else any(.[]; .type == "pull_request" and ((.parameters.allowed_merge_methods // []) | sort) == $methods) end) and
+      ($checks | length) > 0 and
+      ($checks - [.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context]) == []' >/dev/null 2>&1; then
     ok "$branch is protected as $file says"
   else
     gap "$branch is not protected as $file says. To close it, create the ruleset"
