@@ -420,3 +420,25 @@ jobs:
       service: telinhasegura-site
       profile: static
       request_path: /
+
+  # The commit is marked proven once every image was built, published and
+  # checked: the prd rule requires this status, so only a commit staging ran
+  # reaches prd. Each needed job sits behind jobs a push skips, so every
+  # result is named. No always(): one failed service leaves the commit
+  # unmarked.
+  stg-proven:
+    needs: [platform-api, platform-web, platform-site, observability-api, observability-web, observability-site]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_name == 'stg' && needs.platform-api.result == 'success' && needs.platform-web.result == 'success' && needs.platform-site.result == 'success' && needs.observability-api.result == 'success' && needs.observability-web.result == 'success' && needs.observability-site.result == 'success' }}
+    permissions:
+      statuses: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mark the commit as proven in staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state=success -f context=stg-proven \
+            -f description="Built, published and checked in staging" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
