@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
@@ -279,6 +280,9 @@ func TestAQuerySpanNeverCarriesParameterValues(t *testing.T) {
 
 	var queries int
 	for _, s := range spans.GetSpans() {
+		if s.Name == "request" {
+			continue
+		}
 		queries++
 		if strings.Contains(s.Name, secret) {
 			t.Errorf("span name %q carries the parameter value", s.Name)
@@ -294,5 +298,68 @@ func TestAQuerySpanNeverCarriesParameterValues(t *testing.T) {
 	}
 	if queries == 0 {
 		t.Fatal("no query span recorded")
+	}
+}
+
+func TestAFailingQuerySpanKeepsTheFailureButNotTheValueInTheError(t *testing.T) {
+	ctx, pool, spans := tracedPool(t)
+	const secret = "secret-not-a-uuid"
+
+	var id string
+	if err := pool.QueryRow(ctx, `SELECT $1::uuid`, secret).Scan(&id); err == nil {
+		t.Fatal("the cast of a non-uuid text did not fail")
+	}
+
+	var failed bool
+	for _, s := range spans.GetSpans() {
+		if strings.Contains(s.Status.Description, secret) {
+			t.Errorf("span %q status description carries the value", s.Name)
+		}
+		for _, kv := range s.Attributes {
+			if strings.Contains(kv.Value.Emit(), secret) {
+				t.Errorf("span %q attribute %s carries the value", s.Name, kv.Key)
+			}
+		}
+		for _, ev := range s.Events {
+			if strings.Contains(ev.Name, secret) {
+				t.Errorf("span %q event name carries the value", s.Name)
+			}
+			for _, kv := range ev.Attributes {
+				if strings.Contains(kv.Value.Emit(), secret) {
+					t.Errorf("span %q event %q attribute %s carries the value", s.Name, ev.Name, kv.Key)
+				}
+			}
+		}
+		if s.Name == "SELECT" && s.Status.Code == codes.Error {
+			failed = true
+			if s.Status.Description != "pg 22P02" {
+				t.Errorf("status description = %q, want the error class %q", s.Status.Description, "pg 22P02")
+			}
+		}
+	}
+	if !failed {
+		t.Error("no SELECT span has the Error status: the failure is invisible")
+	}
+}
+
+func TestADatabaseSpanCarriesNoConnectionDetails(t *testing.T) {
+	ctx, pool, spans := tracedPool(t)
+
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT 1`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+
+	recorded := spans.GetSpans()
+	if len(recorded) == 0 {
+		t.Fatal("no span recorded")
+	}
+	for _, s := range recorded {
+		for _, kv := range s.Attributes {
+			switch kv.Key {
+			case "user.name", "server.address", "server.port":
+				t.Errorf("span %q carries %s", s.Name, kv.Key)
+			}
+		}
 	}
 }
