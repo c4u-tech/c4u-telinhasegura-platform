@@ -3,14 +3,16 @@ package main
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/httpapi"
 )
 
 // rig is a real listener behind the in-flight counter, with the steps of
@@ -40,6 +42,26 @@ func (s *steps) list() []string {
 	return append([]string(nil), s.order...)
 }
 
+// recorder is a slog handler that writes each message into the steps list.
+type recorder struct{ steps *steps }
+
+func (recorder) Enabled(context.Context, slog.Level) bool { return true }
+func (r recorder) Handle(_ context.Context, rec slog.Record) error {
+	r.steps.add("log: " + rec.Message)
+	return nil
+}
+func (r recorder) WithAttrs([]slog.Attr) slog.Handler { return r }
+func (r recorder) WithGroup(string) slog.Handler      { return r }
+
+// last is the final recorded step, failing when there is none.
+func last(t *testing.T, got []string) string {
+	t.Helper()
+	if len(got) == 0 {
+		t.Fatal("no step was recorded")
+	}
+	return got[len(got)-1]
+}
+
 func newRig(t *testing.T, h http.HandlerFunc, flush func(context.Context) error) *rig {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -50,7 +72,9 @@ func newRig(t *testing.T, h http.HandlerFunc, flush func(context.Context) error)
 	hs := &http.Server{Handler: count.wrap(h)}
 	go hs.Serve(ln)
 	t.Cleanup(func() { hs.Close() })
-	r := &rig{hs: hs, url: "http://" + ln.Addr().String(), mailDone: make(chan struct{}), steps: &steps{}}
+	rec := &steps{}
+	hs.RegisterOnShutdown(func() { rec.add("http-shutdown") })
+	r := &rig{hs: hs, url: "http://" + ln.Addr().String(), mailDone: make(chan struct{}), steps: rec}
 	r.seq = shutdownSteps{
 		NotReady: func() { r.steps.add("not-ready") },
 		Inflight: count,
@@ -63,7 +87,7 @@ func newRig(t *testing.T, h http.HandlerFunc, flush func(context.Context) error)
 			}
 			return nil
 		},
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Log: slog.New(recorder{r.steps}),
 	}
 	return r
 }
@@ -73,33 +97,137 @@ func times(drain, delay time.Duration) shutdownTimes {
 }
 
 func TestReadyzTurnsUnavailableBeforeTheServerCloses(t *testing.T) {
-	r := newRig(t, func(w http.ResponseWriter, _ *http.Request) {}, nil)
+	api := &httpapi.Server{} // wired as serve wires it: BeginShutdown is the NotReady step
+	r := newRig(t, api.Handler().ServeHTTP, nil)
 	close(r.mailDone)
-	// The listener must still accept while the delay runs: probe it from the
-	// NotReady step's wake-up and record whether it answered.
-	var answeredAfterNotReady atomic.Bool
-	notReady := r.seq.NotReady
 	r.seq.NotReady = func() {
-		notReady()
-		go func() {
-			time.Sleep(20 * time.Millisecond)
-			if res, err := http.Get(r.url); err == nil {
-				res.Body.Close()
-				answeredAfterNotReady.Store(true)
-			}
-		}()
+		r.steps.add("not-ready")
+		api.BeginShutdown()
+		// The probe runs inside the step, so the listener is certainly still open.
+		res, err := http.Get(r.url + "/readyz")
+		if err != nil {
+			r.steps.add("probe-failed")
+			return
+		}
+		res.Body.Close()
+		r.steps.add("probe-" + res.Status)
 	}
-	if err := r.seq.run(times(time.Second, 200*time.Millisecond)); err != nil {
+	if err := r.seq.run(times(time.Second, 0)); err != nil {
 		t.Fatal(err)
 	}
-	if !answeredAfterNotReady.Load() {
-		t.Fatal("the listener stopped accepting before the delay ended")
+	want := []string{
+		"not-ready", "probe-503 Service Unavailable", "log: shutdown: readiness off",
+		"http-shutdown", "log: mail: worker stopped", "flush",
 	}
-	if got := r.steps.list(); len(got) < 2 || got[0] != "not-ready" || got[1] != "flush" {
-		t.Fatalf("order = %v, want not-ready first and flush after", got)
+	if got := r.steps.list(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("steps = %q, want %q", got, want)
 	}
-	if _, err := http.Get(r.url); err == nil {
+	if _, err := http.Get(r.url + "/readyz"); err == nil {
 		t.Fatal("the listener is still open after the sequence")
+	}
+}
+
+func TestAnIdleProcessDoesNotWaitOutTheDrain(t *testing.T) {
+	r := newRig(t, func(http.ResponseWriter, *http.Request) {}, nil)
+	close(r.mailDone)
+	start := time.Now()
+	if err := r.seq.run(times(5*time.Second, 20*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("an idle process took %s with a 5s drain", d)
+	}
+}
+
+func TestTheWaitEndsBeforeTheHTTPShutdownStarts(t *testing.T) {
+	started := make(chan struct{})
+	r := newRig(t, func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		time.Sleep(200 * time.Millisecond) // outlives the delay
+		w.WriteHeader(http.StatusNoContent)
+	}, nil)
+	close(r.mailDone)
+	status := make(chan int, 1)
+	go func() {
+		res, err := http.Get(r.url)
+		if err != nil {
+			status <- 0
+			return
+		}
+		res.Body.Close()
+		status <- res.StatusCode
+	}()
+	<-started
+	tm := times(5*time.Second, 10*time.Millisecond)
+	tm.HTTP = time.Millisecond // Shutdown has no time to wait: the drain must already be over
+	if err := r.seq.run(tm); err != nil {
+		t.Fatalf("the request was still running when Shutdown began: %v", err)
+	}
+	if got := <-status; got != http.StatusNoContent {
+		t.Fatalf("the request ended with %d, want 204", got)
+	}
+}
+
+// The shutdown flushes once, and main flushes only when the shutdown never ran.
+func TestAHangingFlushCostsOneBoundAndAFailingOneIsLoggedOnce(t *testing.T) {
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) })
+	r := newRig(t, func(http.ResponseWriter, *http.Request) {}, func(context.Context) error {
+		<-block
+		return nil
+	})
+	close(r.mailDone)
+	f := &flushOnce{flush: r.seq.Flush}
+	r.seq.Flush = f.call
+	tm := times(time.Second, 0)
+	tm.Flush = 150 * time.Millisecond
+	start := time.Now()
+	if err := r.seq.run(tm); err != nil {
+		t.Fatal(err)
+	}
+	f.rest(slog.New(recorder{r.steps}), tm.Flush)
+	if d := time.Since(start); d > 280*time.Millisecond {
+		t.Fatalf("a hanging flush cost %s, want about one bound of 150ms", d)
+	}
+	flushes := 0
+	for _, s := range r.steps.list() {
+		if s == "flush" {
+			flushes++
+		}
+	}
+	if flushes != 1 {
+		t.Fatalf("flush ran %d times, want 1", flushes)
+	}
+}
+
+func TestAFailingFlushIsLoggedOnce(t *testing.T) {
+	r := newRig(t, func(http.ResponseWriter, *http.Request) {}, func(context.Context) error {
+		return errors.New("down")
+	})
+	close(r.mailDone)
+	f := &flushOnce{flush: r.seq.Flush}
+	r.seq.Flush = f.call
+	if err := r.seq.run(times(time.Second, 0)); err != nil {
+		t.Fatal(err)
+	}
+	f.rest(slog.New(recorder{r.steps}), time.Second)
+	n := 0
+	for _, s := range r.steps.list() {
+		if s == "log: telemetry flush failed" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("the failure was logged %d times, want 1", n)
+	}
+}
+
+func TestWhenTheSequenceNeverRanTheFlushRunsOnceAfterServe(t *testing.T) {
+	r := newRig(t, func(http.ResponseWriter, *http.Request) {}, nil)
+	f := &flushOnce{flush: r.seq.Flush}
+	f.rest(slog.New(recorder{r.steps}), time.Second)
+	if got := r.steps.list(); !reflect.DeepEqual(got, []string{"flush"}) {
+		t.Fatalf("steps = %q, want one flush", got)
 	}
 }
 
@@ -166,14 +294,17 @@ func TestTheDrainGivesUpAfterDrainSeconds(t *testing.T) {
 	if err == nil {
 		t.Fatal("a request cut off by the close must be reported")
 	}
-	if got := r.steps.list(); got[len(got)-1] != "flush" {
+	if got := r.steps.list(); last(t, got) != "flush" {
 		t.Fatalf("order = %v, the flush must still run", got)
 	}
 }
 
 func TestTheTelemetryFlushIsBoundedWhenTheCollectorIsDown(t *testing.T) {
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) })
 	r := newRig(t, func(http.ResponseWriter, *http.Request) {}, func(ctx context.Context) error {
-		select {} // a collector that never answers, and ignores the deadline
+		<-block // a collector that never answers, and ignores the deadline
+		return nil
 	})
 	close(r.mailDone)
 	tm := times(time.Second, 0)
@@ -205,7 +336,7 @@ func TestTheMailWorkerIsWaitedForBeforeTheFlush(t *testing.T) {
 	if err := r.seq.run(times(time.Second, 0)); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.steps.list(); got[len(got)-1] != "flush-after-mail" {
+	if got := r.steps.list(); last(t, got) != "flush-after-mail" {
 		t.Fatalf("order = %v, the flush ran before the worker stopped", got)
 	}
 }
