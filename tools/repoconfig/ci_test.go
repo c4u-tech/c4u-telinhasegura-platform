@@ -363,7 +363,7 @@ func TestImagesRunOnlyForAffectedComponents(t *testing.T) {
 // app release pull request, whose release notes they verify.
 func TestFastlaneRunsWhenRubyIsAffectedOrOnTheAppReleasePR(t *testing.T) {
 	ci := mustYAML(t, ".github/workflows/ci.yml")
-	want := "${{ needs.affected.outputs.ruby == 'true' || startsWith(github.head_ref, 'release-please--branches--prd--components--app') }}"
+	want := "${{ needs.affected.outputs.ruby == 'true' || startsWith(github.head_ref, 'release-please--branches--dev--components--app') }}"
 	if got := Dig(ci, "jobs", "fastlane", "if"); got != want {
 		t.Errorf("fastlane if = %v, want %s", got, want)
 	}
