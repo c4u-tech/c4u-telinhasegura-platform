@@ -288,7 +288,7 @@ func (c *Config) loadSMTP(getenv func(string) string) error {
 		}
 	}
 	if _, err := netmail.ParseAddress(c.MailFrom); err != nil {
-		return fmt.Errorf("config: MAIL_FROM must be a mailbox such as \"Telinha Segura <nao-responda@mail.example.com>\", got %q", c.MailFrom)
+		return fmt.Errorf("config: MAIL_FROM must be a mailbox such as \"Telinha Segura <nao-responda@mail.example.com>\"")
 	}
 	return nil
 }

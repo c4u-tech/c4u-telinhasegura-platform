@@ -23,6 +23,7 @@ import (
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/appleid"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/audit"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/db"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/idtoken"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/mail"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/ratelimit"
@@ -63,18 +64,18 @@ func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	flush, err := telemetry.Setup(context.Background())
 	if err != nil {
-		log.Error("telemetry setup failed", "err", err)
+		log.Error("telemetry setup failed", "error_class", errclass.Of(err))
 		os.Exit(1)
 	}
 	serveErr := serve(log)
 	// The HTTP server has stopped by now: flush what the providers still hold.
 	flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	if err := flush(flushCtx); err != nil {
-		log.Warn("telemetry flush failed", "err", err)
+		log.Warn("telemetry flush failed", "error_class", errclass.Of(err))
 	}
 	cancel()
 	if serveErr != nil {
-		log.Error("api stopped", "err", serveErr)
+		log.Error("api stopped", stopAttrs(serveErr)...)
 		os.Exit(1)
 	}
 }
@@ -142,21 +143,50 @@ func probeURL(getenv func(string) string) string {
 	return "http://127.0.0.1:" + port + "/healthz"
 }
 
+// stageError tags a startup failure with the stage of serve it came from.
+type stageError struct {
+	stage string
+	err   error
+}
+
+func (e *stageError) Error() string { return e.stage + ": " + e.err.Error() }
+func (e *stageError) Unwrap() error { return e.err }
+
+func atStage(stage string, err error) error { return &stageError{stage: stage, err: err} }
+
+// stopAttrs are the log fields of a failed serve: the stage and the class
+// of the error, and its text only for the configuration stage. Those
+// messages are authored in config/: they name the variable and may echo a
+// number, a duration or a date of a non-secret setting, never an address,
+// a URL, a key or an e-mail. The other stages (database, listener) can
+// carry a host, a user or SQL.
+func stopAttrs(err error) []any {
+	var se *stageError
+	if !errors.As(err, &se) {
+		return []any{"stage", "unknown", "error_class", errclass.Of(err)}
+	}
+	attrs := []any{"stage", se.stage, "error_class", errclass.Of(se.err)}
+	if se.stage == "config" {
+		attrs = append(attrs, "err", se.err)
+	}
+	return attrs
+}
+
 func serve(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	cfg, err := config.LoadLookup(os.LookupEnv)
 	if err != nil {
-		return err
+		return atStage("config", err)
 	}
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
-		return err
+		return atStage("db_open", err)
 	}
 	defer pool.Close()
 	if err := db.Ensure(ctx, pool, cfg.MigrateOnBoot); err != nil {
-		return err
+		return atStage("db_ensure", err)
 	}
 
 	now := time.Now
@@ -233,7 +263,7 @@ func serve(log *slog.Logger) error {
 	// YouTube's quota day ends at midnight Pacific time.
 	pacific, err := time.LoadLocation("America/Los_Angeles")
 	if err != nil {
-		return fmt.Errorf("load the quota day's time zone: %w", err)
+		return atStage("setup", fmt.Errorf("load the quota day's time zone: %w", err))
 	}
 	thumbs := curation.YouTubeThumbs{
 		Client: &http.Client{
@@ -349,7 +379,7 @@ func serve(log *slog.Logger) error {
 	}()
 	log.Info("api listening", "addr", cfg.Addr)
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		return err
+		return atStage("listen", err)
 	}
 	// ListenAndServe returns as soon as Shutdown starts; wait for the drain
 	// so in-flight requests finish before the pool closes.
@@ -360,7 +390,10 @@ func serve(log *slog.Logger) error {
 	} else {
 		log.Warn("mail: worker still sending at shutdown; the lease will retry it")
 	}
-	return drainErr
+	if drainErr != nil {
+		return atStage("shutdown", drainErr)
+	}
+	return nil
 }
 
 // waitFor reports whether done closed within d.

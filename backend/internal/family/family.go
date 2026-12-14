@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/audit"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/legal"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/mail"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/ratelimit"
@@ -176,7 +177,7 @@ func (s *Service) consent() legal.Version { return ConsentVersion(s.d.GraceUntil
 func (s *Service) notify(ctx context.Context, e audit.Event, msgs ...mail.Message) {
 	for _, m := range msgs {
 		if err := s.d.Mail.Send(ctx, m); err != nil {
-			s.d.Log.Error("family: notice not sent", "event", string(e), "err", err)
+			s.d.Log.ErrorContext(ctx, "family: notice not sent", "event", string(e), "error_class", errclass.Of(err))
 		}
 	}
 }

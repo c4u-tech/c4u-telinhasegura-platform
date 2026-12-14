@@ -1,6 +1,7 @@
 package mail_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/mail"
@@ -40,5 +41,17 @@ func TestParseAllowlistRejectsMalformedEntries(t *testing.T) {
 		if _, err := mail.ParseAllowlist(v); err == nil {
 			t.Errorf("ParseAllowlist(%q) accepted", v)
 		}
+	}
+}
+
+// A rejected entry is an address: the error must not echo it, because the
+// startup error is logged.
+func TestARejectedAllowlistEntryIsNotEchoedInTheError(t *testing.T) {
+	_, err := mail.ParseAllowlist("ok@example.test, someone@@private.test")
+	if err == nil {
+		t.Fatal("a malformed entry was accepted")
+	}
+	if strings.Contains(err.Error(), "private.test") {
+		t.Fatalf("the error echoes the entry: %v", err)
 	}
 }

@@ -1,7 +1,7 @@
 package mail
 
 import (
-	"fmt"
+	"errors"
 	netmail "net/mail"
 	"strings"
 )
@@ -13,6 +13,10 @@ type Allowlist struct {
 	addresses map[string]bool
 	domains   map[string]bool
 }
+
+// errBadEntry does not name the entry: it is an address, and the startup
+// error is logged.
+var errBadEntry = errors.New("an entry is neither an address nor @domain")
 
 // ParseAllowlist reads a comma-separated list of exact addresses and
 // "@domain" entries, case-insensitively. Blank entries are skipped.
@@ -26,13 +30,13 @@ func ParseAllowlist(v string) (Allowlist, error) {
 		case strings.HasPrefix(e, "@"):
 			d := e[1:]
 			if d == "" || strings.ContainsAny(d, "@ \t") {
-				return Allowlist{}, fmt.Errorf("entry %q is neither an address nor @domain", e)
+				return Allowlist{}, errBadEntry
 			}
 			a.domains[d] = true
 		default:
 			p, err := netmail.ParseAddress(e)
 			if err != nil || p.Name != "" || strings.ToLower(p.Address) != e {
-				return Allowlist{}, fmt.Errorf("entry %q is neither an address nor @domain", e)
+				return Allowlist{}, errBadEntry
 			}
 			a.addresses[e] = true
 		}

@@ -79,7 +79,8 @@ func (s *Service) searchYouTube(ctx context.Context, q string) ([]Metadata, erro
 	}
 	ids, err := s.d.Search.Search(ctx, q)
 	if err != nil {
-		s.d.Log.Error("curation: search source failed", "err", err)
+		// The source returns a sentinel plus fixed text, a status code or a JSON decode error: no URL, key or query.
+		s.d.Log.ErrorContext(ctx, "curation: search source failed", "err", err)
 		if errors.Is(err, ErrSearchQuota) {
 			// YouTube's own quota is spent: ask no more until it renews.
 			return nil, &SearchUnavailableError{RetryAfter: s.d.SearchBudget.Exhaust()}
@@ -94,9 +95,11 @@ func (s *Service) searchYouTube(ctx context.Context, q string) ([]Metadata, erro
 	var unreadable *BatchItemsError
 	if errors.As(err, &unreadable) {
 		// The readable items still answer; the rest are left out.
-		s.d.Log.Warn("curation: search results partly unreadable", "err", err)
+		// A fixed message: the batch error names no item.
+		s.d.Log.WarnContext(ctx, "curation: search results partly unreadable", "err", err)
 	} else if err != nil {
-		s.d.Log.Error("curation: video source failed", "err", err)
+		// The source returns a sentinel plus fixed text, a status code or a JSON decode error: no URL, key or query.
+		s.d.Log.ErrorContext(ctx, "curation: video source failed", "err", err)
 		return nil, &SearchUnavailableError{}
 	}
 	for _, id := range ids {
@@ -159,7 +162,7 @@ func (s *Service) SearchThumbnail(ctx context.Context, youtubeID string) ([]byte
 	b, err := s.d.Thumbs.Thumbnail(ctx, youtubeID)
 	if err != nil {
 		// The source's errors carry no URL.
-		s.d.Log.Warn("curation: search thumbnail fetch failed", "err", err)
+		s.d.Log.WarnContext(ctx, "curation: search thumbnail fetch failed", "err", err)
 		return nil, ErrThumbnailUnavailable
 	}
 	return b, nil
