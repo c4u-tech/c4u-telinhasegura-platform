@@ -202,8 +202,8 @@ func TestOnlyTheImagesJobWritesPackages(t *testing.T) {
 		for name, job := range jobs {
 			// The images job publishes; the deploy job, and ci.yml's job
 			// that calls it, move the tag naming what an environment runs;
-			// the platform job publishes the image staging runs.
-			writer := (rel == ".github/workflows/ci.yml" && (name == "images" || name == "deploy" || name == "platform")) ||
+			// the platform-* jobs publish the image staging runs.
+			writer := (rel == ".github/workflows/ci.yml" && (name == "images" || name == "deploy" || name == "platform-api" || name == "platform-web" || name == "platform-site")) ||
 				(rel == ".github/workflows/deploy.yml" && name == "deploy")
 			if Dig(job, "permissions", "packages") == "write" && !writer {
 				t.Errorf("%s job %s may write packages", rel, name)
