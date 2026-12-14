@@ -359,6 +359,8 @@ jobs:
   # and the staging deploy does not wait for it.
   observability-api:
     needs: [platform-api]
+    # A push skips jobs further up the chain, and that would skip this one too.
+    if: ${{ !cancelled() && needs.platform-api.result == 'success' }}
     permissions:
       contents: read
       packages: read
@@ -381,6 +383,8 @@ jobs:
 
   observability-web:
     needs: [platform-web]
+    # A push skips jobs further up the chain, and that would skip this one too.
+    if: ${{ !cancelled() && needs.platform-web.result == 'success' }}
     permissions:
       contents: read
       packages: read
@@ -401,6 +405,8 @@ jobs:
 
   observability-site:
     needs: [platform-site]
+    # A push skips jobs further up the chain, and that would skip this one too.
+    if: ${{ !cancelled() && needs.platform-site.result == 'success' }}
     permissions:
       contents: read
       packages: read
