@@ -58,7 +58,7 @@ rather than inventing a new harness:
 | Go unit | `backend/internal/platform/secret/secret_test.go` |
 | Go with Postgres | `backend/internal/platform/db/db_test.go` (`dbtest.New(t)` gives an isolated migrated schema; it skips without `TEST_DATABASE_URL`) |
 | Go HTTP | `backend/internal/httpapi/health_test.go` |
-| Shell script | `tools/repoconfig/back_merge_test.go` |
+| Shell script | `tools/repoconfig/store_tag_test.go` |
 | Dart unit | `app/test/auth/api_client_test.dart` |
 | Flutter screen | `app/test/access/email_sign_in_test.dart` |
 | Flutter accessibility | `app/test/access/a11y_test.dart` |

@@ -1,21 +1,21 @@
 name: release
 
-# Versioned releases per component on the production branch.
-# release-please keeps one release PR per component open on prd; merging it
-# tags app-vX.Y.Z or backend-vX.Y.Z. An app release also starts the store
-# workflow. The back-merge lives here rather than in a workflow triggered
-# by the release, because events caused by the default GITHUB_TOKEN start
-# no new workflow run.
+# Versions are cut on the integration branch, and the stores start from
+# production. On a push to dev, release-please keeps one release PR per
+# component open on dev; merging it tags app-vX.Y.Z or backend-vX.Y.Z on
+# dev. On a push to prd, an app release tag among the commits the push
+# brought starts the store workflow.
 on:
   push:
-    branches: [prd]
+    branches: [dev, prd]
 
 permissions: {}
 
 # Concurrency is per job, not per workflow: the store job can wait days for
-# approval, and later prd pushes must still cut releases and back-merge.
+# approval, and later pushes must still cut releases.
 jobs:
   release:
+    if: ${{ github.ref_name == 'dev' }}
     runs-on: ubuntu-latest
     concurrency:
       group: release
@@ -23,10 +23,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    outputs:
-      releases_created: ${{ steps.release.outputs.releases_created }}
-      app_release_created: ${{ steps.release.outputs['app--release_created'] }}
-      app_tag: ${{ steps.release.outputs['app--tag_name'] }}
     steps:
       # The App's token, when RELEASE_APP_CLIENT_ID is set, lets the release PR
       # start CI (the default token's PRs do not) and makes
@@ -42,46 +38,44 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-          target-branch: prd
+          target-branch: dev
           token: ${{ steps.app-token.outputs.token || github.token }}
 
-  # Runs on every push to prd, release or not: a hotfix that cuts no
-  # release must still flow down. The script skips targets already level.
-  back-merge:
-    needs: [release]
+  # The app version to send to the stores is the app tag this push brought
+  # to prd. No tag, no store run.
+  store-tag:
+    if: ${{ github.ref_name == 'prd' }}
     runs-on: ubuntu-latest
-    concurrency:
-      group: release
-      cancel-in-progress: false
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        id: app-token
-        if: vars.RELEASE_APP_CLIENT_ID != ''
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - name: Open the back-merge PRs from prd into stg and dev
+          fetch-tags: true
+      - id: tag
+        name: Find the app release tag this push brought
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
-        run: sh scripts/back-merge.sh
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          tag=$(sh scripts/store-tag.sh "$BEFORE" "$AFTER")
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+          echo "App release tag in this push: ${tag:-none}" >>"$GITHUB_STEP_SUMMARY"
 
   # A new app version goes to Play internal testing and TestFlight; the
   # store workflow holds the production step for the maintainer. Its jobs
   # read the store secrets from their own environments, which a called
   # workflow only receives when the caller inherits secrets.
   store:
-    needs: [release]
-    if: ${{ needs.release.outputs.app_release_created == 'true' }}
+    needs: [store-tag]
+    if: ${{ needs.store-tag.outputs.tag != '' }}
     permissions:
       contents: read
       id-token: write
     uses: ./.github/workflows/store.yml
     with:
-      tag: ${{ needs.release.outputs.app_tag }}
+      tag: ${{ needs.store-tag.outputs.tag }}
     secrets: inherit
