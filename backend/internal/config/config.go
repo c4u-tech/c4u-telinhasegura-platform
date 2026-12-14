@@ -65,6 +65,12 @@ type Config struct {
 	MailAllowed      mail.Allowlist // empty: everyone (staging confines it)
 	MailPollInterval time.Duration  // how often the worker drains the outbox
 
+	// The shutdown: readiness goes off first, the process keeps serving for at
+	// least ShutdownDelaySeconds so traffic stops arriving, and waits for the
+	// requests in flight up to DrainSeconds in all.
+	DrainSeconds         int
+	ShutdownDelaySeconds int
+
 	// Sign Apple client secrets; required with APPLE_CLIENT_IDS.
 	AppleTeamID string
 	AppleKeyID  string
@@ -263,6 +269,14 @@ func LoadLookup(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if c.MailPollInterval < time.Second || c.MailPollInterval > time.Minute {
 		return Config{}, fmt.Errorf("config: MAIL_POLL_INTERVAL must be from 1s to 1m, got %s", c.MailPollInterval)
+	}
+	c.DrainSeconds, err = intSetting(getenv, "DRAIN_SECONDS", 30, 0, 600)
+	if err != nil {
+		return Config{}, err
+	}
+	c.ShutdownDelaySeconds, err = intSetting(getenv, "SHUTDOWN_DELAY_SECONDS", 5, 0, 600)
+	if err != nil {
+		return Config{}, err
 	}
 	if c.SMTPHost = strings.TrimSpace(getenv("SMTP_HOST")); c.SMTPHost != "" {
 		if err := c.loadSMTP(getenv); err != nil {

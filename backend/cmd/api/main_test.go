@@ -177,7 +177,7 @@ func TestAStartupFailureLogsItsStageAndTheTextOnlyForConfig(t *testing.T) {
 func TestServeNamesTheConfigStageWhenTheConfigurationIsIncomplete(t *testing.T) {
 	t.Setenv("DATABASE_URL", "")
 	var se *stageError
-	if err := serve(slog.New(slog.DiscardHandler)); !errors.As(err, &se) || se.stage != "config" {
+	if err := serve(slog.New(slog.DiscardHandler), func(context.Context) error { return nil }); !errors.As(err, &se) || se.stage != "config" {
 		t.Fatalf("serve returned %v, want a config stage error", err)
 	}
 }

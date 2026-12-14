@@ -70,6 +70,8 @@ func TestLoadAppliesDefaultsAndSplitsOrigins(t *testing.T) {
 		MailPollInterval:                  5 * time.Second,
 		LegalGraceUntil:                   time.Date(2026, 11, 26, 3, 0, 0, 0, time.UTC),
 		TermsGraceUntil:                   time.Date(2026, 12, 9, 3, 0, 0, 0, time.UTC),
+		DrainSeconds:                      30,
+		ShutdownDelaySeconds:              5,
 	}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got %+v, want %+v", c, want)

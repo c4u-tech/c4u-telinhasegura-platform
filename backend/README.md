@@ -54,6 +54,14 @@ The API listens on `HTTP_ADDR` when it is set; otherwise on every
 interface at `PORT`, when a platform provides it; otherwise on `:8080`. A
 `PORT` that is not a port number stops the API from starting.
 
+Shutdown. On SIGTERM `/readyz` answers 503 first, and the process keeps
+serving for at least `SHUTDOWN_DELAY_SECONDS` (default `5`, from `0` to `600`)
+so whatever routes traffic stops sending new requests. It then waits for
+requests in flight, up to `DRAIN_SECONDS` in all (default `30`, from `0` to
+`600`), closes the listener, waits for the mail worker, flushes telemetry
+and closes the database pool. Keep the stop grace of the runtime above
+`DRAIN_SECONDS` plus about 10 seconds, or lower the two settings.
+
 Email. Every message goes to the `mail_outbox` table and a
 worker in the API delivers it every `MAIL_POLL_INTERVAL` (default `5s`,
 from `1s` to `1m`), retrying transient failures and dropping a message
