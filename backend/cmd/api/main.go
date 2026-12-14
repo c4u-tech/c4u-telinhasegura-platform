@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
 
@@ -75,19 +74,11 @@ func main() {
 		log.Error("telemetry setup failed", "error_class", errclass.Of(err))
 		os.Exit(1)
 	}
-	// The shutdown flushes before the pool closes; a failure that comes
-	// earlier never reaches it, so the flush below covers that path. Once
-	// makes the second call a no-op.
-	var flushOnce sync.Once
-	var flushErr error
-	flushing := func(ctx context.Context) error {
-		flushOnce.Do(func() { flushErr = flush(ctx) })
-		return flushErr
-	}
-	serveErr := serve(log, flushing)
-	if err := boundedFlush(flushing, flushGrace); err != nil {
-		log.Warn("telemetry flush failed", "error_class", errclass.Of(err))
-	}
+	// The shutdown sequence flushes before the pool closes; rest covers a
+	// failure that came before it.
+	f := &flushOnce{flush: flush}
+	serveErr := serve(log, f.call)
+	f.rest(log, flushGrace)
 	if serveErr != nil {
 		log.Error("api stopped", stopAttrs(serveErr)...)
 		os.Exit(1)
@@ -191,14 +182,6 @@ func serve(log *slog.Logger, flush func(context.Context) error) error {
 	defer stop()
 
 	cfg, err := config.LoadLookup(os.LookupEnv)
-	if err != nil {
-		return atStage("config", err)
-	}
-	drain, err := config.DrainSeconds(os.Getenv)
-	if err != nil {
-		return atStage("config", err)
-	}
-	delay, err := config.ShutdownDelaySeconds(os.Getenv)
 	if err != nil {
 		return atStage("config", err)
 	}
@@ -393,21 +376,29 @@ func serve(log *slog.Logger, flush func(context.Context) error) error {
 
 	count := &inflight{}
 	hs := &http.Server{Addr: cfg.Addr, Handler: count.wrap(srv.Handler()), ReadHeaderTimeout: 10 * time.Second}
-	seq := shutdownSteps{NotReady: srv.BeginShutdown, Inflight: count, HTTP: hs, MailDone: mailDone, Flush: flush, Log: log}
+	seq := shutdownSteps{
+		NotReady: srv.BeginShutdown, Inflight: count, HTTP: hs,
+		MailDone: mailDone, Flush: flush, Log: log,
+	}
 	times := shutdownTimes{
-		Drain: time.Duration(drain) * time.Second,
-		Delay: time.Duration(delay) * time.Second,
+		Drain: time.Duration(cfg.DrainSeconds) * time.Second,
+		Delay: time.Duration(cfg.ShutdownDelaySeconds) * time.Second,
 		HTTP:  httpGrace,
 		Mail:  mail.ShutdownGrace,
 		Flush: flushGrace,
 	}
 	drained := make(chan error, 1)
+	listenFailed := make(chan struct{})
 	go func() {
-		<-ctx.Done()
-		drained <- seq.run(times)
+		select {
+		case <-ctx.Done():
+			drained <- seq.run(times)
+		case <-listenFailed: // serve is returning: no sequence to run
+		}
 	}()
 	log.Info("api listening", "addr", cfg.Addr)
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		close(listenFailed)
 		return atStage("listen", err)
 	}
 	// ListenAndServe returns as soon as Shutdown starts; wait for the whole

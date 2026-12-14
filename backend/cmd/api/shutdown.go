@@ -99,3 +99,25 @@ func boundedFlush(flush func(context.Context) error, d time.Duration) error {
 		return ctx.Err()
 	}
 }
+
+// flushOnce makes the flush happen once per process exit: the shutdown
+// sequence calls it, and rest covers only a serve that never got that far.
+type flushOnce struct {
+	flush func(context.Context) error
+	ran   atomic.Bool
+}
+
+func (f *flushOnce) call(ctx context.Context) error {
+	f.ran.Store(true)
+	return f.flush(ctx)
+}
+
+// rest flushes, bounded and logged, unless the sequence already did.
+func (f *flushOnce) rest(log *slog.Logger, grace time.Duration) {
+	if f.ran.Load() {
+		return
+	}
+	if err := boundedFlush(f.call, grace); err != nil {
+		log.Warn("telemetry flush failed", "error_class", errclass.Of(err))
+	}
+}

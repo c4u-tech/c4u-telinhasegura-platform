@@ -65,6 +65,12 @@ type Config struct {
 	MailAllowed      mail.Allowlist // empty: everyone (staging confines it)
 	MailPollInterval time.Duration  // how often the worker drains the outbox
 
+	// The shutdown: readiness goes off first, the process keeps serving for at
+	// least ShutdownDelaySeconds so traffic stops arriving, and waits for the
+	// requests in flight up to DrainSeconds in all.
+	DrainSeconds         int
+	ShutdownDelaySeconds int
+
 	// Sign Apple client secrets; required with APPLE_CLIENT_IDS.
 	AppleTeamID string
 	AppleKeyID  string
@@ -264,6 +270,12 @@ func LoadLookup(lookup func(string) (string, bool)) (Config, error) {
 	if c.MailPollInterval < time.Second || c.MailPollInterval > time.Minute {
 		return Config{}, fmt.Errorf("config: MAIL_POLL_INTERVAL must be from 1s to 1m, got %s", c.MailPollInterval)
 	}
+	if c.DrainSeconds, err = intSetting(getenv, "DRAIN_SECONDS", 30, 0, 600); err != nil {
+		return Config{}, err
+	}
+	if c.ShutdownDelaySeconds, err = intSetting(getenv, "SHUTDOWN_DELAY_SECONDS", 5, 0, 600); err != nil {
+		return Config{}, err
+	}
 	if c.SMTPHost = strings.TrimSpace(getenv("SMTP_HOST")); c.SMTPHost != "" {
 		if err := c.loadSMTP(getenv); err != nil {
 			return Config{}, err
@@ -309,20 +321,6 @@ func csv(v string) []string {
 		}
 	}
 	return out
-}
-
-// DrainSeconds is how long a shutdown waits, in all, for the requests in
-// flight (DRAIN_SECONDS, default 30, from 0 to 600). It is read apart from
-// Load because only the shutdown needs it.
-func DrainSeconds(getenv func(string) string) (int, error) {
-	return intSetting(getenv, "DRAIN_SECONDS", 30, 0, 600)
-}
-
-// ShutdownDelaySeconds is the least time a shutdown keeps serving after
-// readiness goes off, so whatever routes traffic stops sending it before the
-// listener closes (SHUTDOWN_DELAY_SECONDS, default 5, from 0 to 600).
-func ShutdownDelaySeconds(getenv func(string) string) (int, error) {
-	return intSetting(getenv, "SHUTDOWN_DELAY_SECONDS", 5, 0, 600)
 }
 
 // intSetting reads an integer setting in [lo, hi], or def when unset.
