@@ -358,3 +358,18 @@ func TestAFlushErrorIsLoggedNotReturned(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNoSequenceRunsAfterAFailedListen(t *testing.T) {
+	for i := 0; i < 200; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		failed := make(chan struct{})
+		close(failed) // closed before the context is cancelled, as serve does
+		cancel()
+		ran := false
+		out := make(chan error, 1)
+		shutdownOnSignal(ctx, failed, func() error { ran = true; return nil }, out)
+		if ran {
+			t.Fatalf("the sequence ran after a failed listen (round %d)", i)
+		}
+	}
+}

@@ -128,6 +128,13 @@ func (f *flushOnce) rest(log *slog.Logger, grace time.Duration) {
 func shutdownOnSignal(ctx context.Context, listenFailed <-chan struct{}, run func() error, out chan<- error) {
 	select {
 	case <-ctx.Done():
+		// Both may be ready, and select then picks at random: listenFailed is
+		// closed before the context is cancelled, so it decides.
+		select {
+		case <-listenFailed:
+			return
+		default:
+		}
 		out <- run()
 	case <-listenFailed:
 	}
