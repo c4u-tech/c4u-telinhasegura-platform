@@ -37,7 +37,7 @@ import (
 )
 
 // version is the build, set with -ldflags "-X main.version=<sha>" and
-// reported by /livez and /v1/version.
+// reported by /v1/version.
 var version = "dev"
 
 // Bounds of the shutdown phases that are not settings.

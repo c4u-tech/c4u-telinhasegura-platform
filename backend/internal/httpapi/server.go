@@ -48,7 +48,7 @@ type Server struct {
 
 	AppleAndroidPackage string // empty: Apple is off
 
-	Version string // the build, reported by /livez and /v1/version; empty reads as dev
+	Version string // the build, reported by /v1/version; empty reads as dev
 
 	shuttingDown atomic.Bool // set by BeginShutdown; /readyz then answers 503
 }
@@ -143,16 +143,6 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 // BeginShutdown makes /readyz answer 503 from now on, so the instance is
 // taken out of rotation before the server stops accepting connections.
 func (s *Server) BeginShutdown() { s.shuttingDown.Store(true) }
-
-// live is the container's liveness: the process answers, with no I/O, so a
-// database blip never gets the container killed.
-func (s *Server) live(w http.ResponseWriter, _ *http.Request) {
-	v := s.Version
-	if v == "" {
-		v = "dev"
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"version": v})
-}
 
 // cors answers credentialed cross-origin requests only for listed origins.
 func (s *Server) cors(next http.Handler) http.Handler {
