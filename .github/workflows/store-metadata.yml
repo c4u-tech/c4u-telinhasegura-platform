@@ -42,7 +42,7 @@ jobs:
           REF: ${{ github.ref }}
         run: '[ "$REF" = refs/heads/prd ] || { echo "store-metadata: runs only from prd (got $REF)" >&2; exit 1; }'
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: ruby/setup-ruby@e1bd6146574da5e0795075b5319b300edb30c5b0 # v1.333.0
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           working-directory: app
           bundler-cache: true
