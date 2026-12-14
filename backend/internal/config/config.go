@@ -311,6 +311,20 @@ func csv(v string) []string {
 	return out
 }
 
+// DrainSeconds is how long a shutdown waits, in all, for the requests in
+// flight (DRAIN_SECONDS, default 30, from 0 to 600). It is read apart from
+// Load because only the shutdown needs it.
+func DrainSeconds(getenv func(string) string) (int, error) {
+	return intSetting(getenv, "DRAIN_SECONDS", 30, 0, 600)
+}
+
+// ShutdownDelaySeconds is the least time a shutdown keeps serving after
+// readiness goes off, so whatever routes traffic stops sending it before the
+// listener closes (SHUTDOWN_DELAY_SECONDS, default 5, from 0 to 600).
+func ShutdownDelaySeconds(getenv func(string) string) (int, error) {
+	return intSetting(getenv, "SHUTDOWN_DELAY_SECONDS", 5, 0, 600)
+}
+
 // intSetting reads an integer setting in [lo, hi], or def when unset.
 func intSetting(getenv func(string) string, name string, def, lo, hi int) (int, error) {
 	v := strings.TrimSpace(getenv(name))

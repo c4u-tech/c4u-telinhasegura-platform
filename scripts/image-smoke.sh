@@ -16,6 +16,7 @@ sh "$(dirname "$0")/image-user.sh" "$image"
 
 c="$(docker run -d --add-host=host.docker.internal:host-gateway \
   -e DATABASE_URL -e APP_BASE_URL=https://app.test -e STAFF_MFA_REQUIRED=false \
+  -e SHUTDOWN_DELAY_SECONDS=0 \
   -p "127.0.0.1:$port:8080" "$image")"
 trap 'docker rm -f "$c" >/dev/null 2>&1 || true' EXIT
 
@@ -38,8 +39,9 @@ case "$body" in
   *) fail "/v1/version answered $body, want version $version" ;;
 esac
 
-# PID 1 is the API, so SIGTERM reaches the drain and the
-# process exits 0 well before docker stop's 10s kill.
+# PID 1 is the API, so SIGTERM reaches the shutdown sequence and the
+# process exits 0 well before docker stop's 10s kill. The delay is off here:
+# the default 5s is for a platform that needs it to stop routing traffic.
 docker stop "$c" >/dev/null
 code="$(docker inspect -f '{{.State.ExitCode}}' "$c")"
 [ "$code" = 0 ] || fail "the API exited $code on SIGTERM, want 0"

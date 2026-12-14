@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -40,6 +41,12 @@ import (
 // reported by /livez and /v1/version.
 var version = "dev"
 
+// Bounds of the shutdown phases that are not settings.
+const (
+	httpGrace  = 5 * time.Second // http.Server.Shutdown, then Close
+	flushGrace = 3 * time.Second // the telemetry flush
+)
+
 const usage = "usage: api | api healthcheck | api migrate"
 
 func main() {
@@ -68,13 +75,19 @@ func main() {
 		log.Error("telemetry setup failed", "error_class", errclass.Of(err))
 		os.Exit(1)
 	}
-	serveErr := serve(log)
-	// The HTTP server has stopped by now: flush what the providers still hold.
-	flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	if err := flush(flushCtx); err != nil {
+	// The shutdown flushes before the pool closes; a failure that comes
+	// earlier never reaches it, so the flush below covers that path. Once
+	// makes the second call a no-op.
+	var flushOnce sync.Once
+	var flushErr error
+	flushing := func(ctx context.Context) error {
+		flushOnce.Do(func() { flushErr = flush(ctx) })
+		return flushErr
+	}
+	serveErr := serve(log, flushing)
+	if err := boundedFlush(flushing, flushGrace); err != nil {
 		log.Warn("telemetry flush failed", "error_class", errclass.Of(err))
 	}
-	cancel()
 	if serveErr != nil {
 		log.Error("api stopped", stopAttrs(serveErr)...)
 		os.Exit(1)
@@ -173,11 +186,19 @@ func stopAttrs(err error) []any {
 	return attrs
 }
 
-func serve(log *slog.Logger) error {
+func serve(log *slog.Logger, flush func(context.Context) error) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	cfg, err := config.LoadLookup(os.LookupEnv)
+	if err != nil {
+		return atStage("config", err)
+	}
+	drain, err := config.DrainSeconds(os.Getenv)
+	if err != nil {
+		return atStage("config", err)
+	}
+	delay, err := config.ShutdownDelaySeconds(os.Getenv)
 	if err != nil {
 		return atStage("config", err)
 	}
@@ -370,29 +391,29 @@ func serve(log *slog.Logger) error {
 		sweep.Run(ctx, mailTicker.C, log, sweep.Job{Name: "mail", Run: worker.Drain})
 	}()
 
-	hs := &http.Server{Addr: cfg.Addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	count := &inflight{}
+	hs := &http.Server{Addr: cfg.Addr, Handler: count.wrap(srv.Handler()), ReadHeaderTimeout: 10 * time.Second}
+	seq := shutdownSteps{NotReady: srv.BeginShutdown, Inflight: count, HTTP: hs, MailDone: mailDone, Flush: flush, Log: log}
+	times := shutdownTimes{
+		Drain: time.Duration(drain) * time.Second,
+		Delay: time.Duration(delay) * time.Second,
+		HTTP:  httpGrace,
+		Mail:  mail.ShutdownGrace,
+		Flush: flushGrace,
+	}
 	drained := make(chan error, 1)
 	go func() {
 		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		drained <- hs.Shutdown(shutdown)
+		drained <- seq.run(times)
 	}()
 	log.Info("api listening", "addr", cfg.Addr)
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return atStage("listen", err)
 	}
-	// ListenAndServe returns as soon as Shutdown starts; wait for the drain
-	// so in-flight requests finish before the pool closes.
-	drainErr := <-drained
-	// A send in flight is never cut mid-way: the pool closes after it.
-	if waitFor(mailDone, mail.ShutdownGrace) {
-		log.Info("mail: worker stopped")
-	} else {
-		log.Warn("mail: worker still sending at shutdown; the lease will retry it")
-	}
-	if drainErr != nil {
-		return atStage("shutdown", drainErr)
+	// ListenAndServe returns as soon as Shutdown starts; wait for the whole
+	// sequence so the pool closes only after it.
+	if err := <-drained; err != nil {
+		return atStage("shutdown", err)
 	}
 	return nil
 }
