@@ -36,7 +36,7 @@ func TestRunRunsAtStartAndOnEveryTickUntilCancelled(t *testing.T) {
 	if n := good.Load(); n < 2 || n > 3 {
 		t.Fatalf("the good job ran %d times", n)
 	}
-	if !strings.Contains(logs.String(), "broken") || !strings.Contains(logs.String(), "boom") {
+	if !strings.Contains(logs.String(), "broken") || !strings.Contains(logs.String(), "error_class=other") || strings.Contains(logs.String(), "boom") {
 		t.Fatalf("the failure was not logged: %s", logs.String())
 	}
 }

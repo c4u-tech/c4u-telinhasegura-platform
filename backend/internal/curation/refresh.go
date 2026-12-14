@@ -69,7 +69,7 @@ func (s *Service) refreshBatch(ctx context.Context) (selected, stamped int, err 
 				skip[id] = true
 			}
 		} else if err != nil {
-			s.d.Log.Error("curation: video source failed", "err", err) // carries neither key nor URL
+			s.d.Log.ErrorContext(ctx, "curation: video source failed", "err", err) // no URL, key or query: see the sources
 			return err
 		}
 		for _, x := range batch {

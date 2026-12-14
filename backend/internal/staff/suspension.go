@@ -15,6 +15,7 @@ import (
 
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/identity"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/audit"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/mail"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/session"
 	"github.com/jackc/pgx/v5"
@@ -132,6 +133,6 @@ func (s *Service) sheetOf(ctx context.Context, id string) (AccountSheet, error) 
 // without the address and changes nothing.
 func (s *Service) notify(ctx context.Context, m mail.Message) {
 	if err := s.d.Mail.Send(context.WithoutCancel(ctx), m); err != nil {
-		s.d.Log.Error("staff: suspension notice not sent", "err", err)
+		s.d.Log.ErrorContext(ctx, "staff: suspension notice not sent", "error_class", errclass.Of(err))
 	}
 }

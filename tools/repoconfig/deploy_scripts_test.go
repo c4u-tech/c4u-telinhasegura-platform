@@ -140,7 +140,7 @@ func responses(t *testing.T, answers map[string]string) string {
 
 func healthyPrd(rev string) map[string]string {
 	return map[string]string{
-		"https://api.telinhasegura.coding4u.tech/livez":       `{"version":"` + rev + `"}`,
+		"https://api.telinhasegura.coding4u.tech/v1/version":  `{"version":"` + rev + `"}`,
 		"https://app.telinhasegura.coding4u.tech/config.json": `{"apiBaseUrl":"https://api.telinhasegura.coding4u.tech","googleClientId":""}`,
 		"https://telinhasegura.coding4u.tech/":                "<!DOCTYPE html>\n<html lang=\"pt-BR\">",
 	}
@@ -157,7 +157,7 @@ func TestDeployVerifyPassesAHealthyProduction(t *testing.T) {
 
 func TestDeployVerifyPrefixesStaging(t *testing.T) {
 	answers := map[string]string{
-		"https://stg.api.telinhasegura.coding4u.tech/livez":       `{"version":"abc"}`,
+		"https://stg.api.telinhasegura.coding4u.tech/v1/version":  `{"version":"abc"}`,
 		"https://stg.app.telinhasegura.coding4u.tech/config.json": `{"apiBaseUrl":"https://stg.api.telinhasegura.coding4u.tech"}`,
 		"https://stg.telinhasegura.coding4u.tech/":                "<html>",
 	}
@@ -175,10 +175,10 @@ func TestDeployVerifyFailsOnAnOldVersionNamingTheHost(t *testing.T) {
 	if err == nil {
 		t.Fatal("an old version passed")
 	}
-	if !strings.Contains(log, "https://api.telinhasegura.coding4u.tech/livez") {
+	if !strings.Contains(log, "https://api.telinhasegura.coding4u.tech/v1/version") {
 		t.Errorf("the failure does not name the host:\n%s", log)
 	}
-	if n := strings.Count(log, "curl https://api.telinhasegura.coding4u.tech/livez"); n != 2 {
+	if n := strings.Count(log, "curl https://api.telinhasegura.coding4u.tech/v1/version"); n != 2 {
 		t.Errorf("%d tries, want 2", n)
 	}
 }
@@ -189,7 +189,7 @@ func TestDeployVerifyChecksOnlyTheDeployedComponents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify: %v\n%s", err, log)
 	}
-	if strings.Contains(log, "livez") || strings.Contains(log, "config.json") {
+	if strings.Contains(log, "v1/version") || strings.Contains(log, "config.json") {
 		t.Errorf("checked components not deployed:\n%s", log)
 	}
 }

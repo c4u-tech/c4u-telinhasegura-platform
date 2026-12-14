@@ -70,6 +70,8 @@ func TestLoadAppliesDefaultsAndSplitsOrigins(t *testing.T) {
 		MailPollInterval:                  5 * time.Second,
 		LegalGraceUntil:                   time.Date(2026, 11, 26, 3, 0, 0, 0, time.UTC),
 		TermsGraceUntil:                   time.Date(2026, 12, 9, 3, 0, 0, 0, time.UTC),
+		DrainSeconds:                      30,
+		ShutdownDelaySeconds:              5,
 	}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got %+v, want %+v", c, want)
@@ -361,8 +363,8 @@ func TestLoadReadsTrustedProxies(t *testing.T) {
 		t.Fatalf("unset: %v %v, want nil", c.TrustedProxies, err)
 	}
 	_, err = config.Load(env(with("10.0.0.0/8,proxy.local")))
-	if err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXIES") || !strings.Contains(err.Error(), "proxy.local") {
-		t.Fatalf("bad entry: %v, want an error naming the setting and the entry", err)
+	if err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXIES") || strings.Contains(err.Error(), "proxy.local") {
+		t.Fatalf("bad entry: %v, want an error naming the setting and not the entry", err)
 	}
 }
 
@@ -391,8 +393,8 @@ func TestLoadReadsTrustedProxyUnderEitherName(t *testing.T) {
 		t.Fatalf("both, different lists: %v, want an error naming the two settings", err)
 	}
 	_, err = config.Load(env(with("TRUSTED_PROXY", "proxy.local")))
-	if err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXY:") || !strings.Contains(err.Error(), "proxy.local") {
-		t.Fatalf("bad entry: %v, want an error naming the setting and the entry", err)
+	if err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXY:") || strings.Contains(err.Error(), "proxy.local") {
+		t.Fatalf("bad entry: %v, want an error naming the setting and not the entry", err)
 	}
 }
 
@@ -651,6 +653,29 @@ func TestMigrateOnBoot(t *testing.T) {
 		}
 		if c.MigrateOnBoot != want {
 			t.Errorf("MIGRATE_ON_BOOT=%q: MigrateOnBoot=%v, want %v", value, c.MigrateOnBoot, want)
+		}
+	}
+}
+
+// The configuration stage of a startup failure is logged with its text, so a
+// message names the variable and never an address, a mailbox or a peer.
+func TestConfigurationErrorsEchoNoAddressOrMailbox(t *testing.T) {
+	for name, over := range map[string]map[string]string{
+		"MAIL_FROM":               {"MAIL_FROM": "kid.name@private.test is not a mailbox"},
+		"TRUSTED_PROXIES":         {"TRUSTED_PROXIES": "10.0.0.0/8,proxy.private.test"},
+		"TRUSTED_PROXIES mapped":  {"TRUSTED_PROXIES": "::ffff:10.0.0.0/104"},
+		"TRUSTED_PROXY":           {"TRUSTED_PROXY": "proxy.private.test"},
+		"MAIL_ALLOWED_RECIPIENTS": {"MAIL_ALLOWED_RECIPIENTS": "kid.name@@private.test"},
+	} {
+		_, err := config.Load(smtpEnv(over))
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+			continue
+		}
+		for _, leaked := range []string{"private.test", "kid.name", "::ffff", "10.0.0.0"} {
+			if strings.Contains(err.Error(), leaked) {
+				t.Errorf("%s: the error echoes %q: %v", name, leaked, err)
+			}
 		}
 	}
 }

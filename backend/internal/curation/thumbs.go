@@ -120,7 +120,7 @@ func (s *Service) thumbnail(ctx context.Context, v Video) ([]byte, error) {
 	}
 	if b, err = s.d.Thumbs.Thumbnail(ctx, v.YouTubeID); err != nil {
 		// The source's errors carry no URL.
-		s.d.Log.Warn("curation: thumbnail fetch failed", "video", v.ID, "err", err)
+		s.d.Log.WarnContext(ctx, "curation: thumbnail fetch failed", "video", v.ID, "err", err)
 		return nil, ErrThumbnailUnavailable
 	}
 	if _, err := s.d.Pool.Exec(ctx, `INSERT INTO video_thumbnails (video_id, bytes, fetched_at) VALUES ($1::uuid, $2, $3)

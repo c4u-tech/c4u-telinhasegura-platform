@@ -23,10 +23,13 @@ import (
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/appleid"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/audit"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/db"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/idtoken"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/logging"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/mail"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/ratelimit"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/sweep"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/telemetry"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/privacy"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/screentime"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/session"
@@ -34,8 +37,14 @@ import (
 )
 
 // version is the build, set with -ldflags "-X main.version=<sha>" and
-// reported by /livez.
+// reported by /livez and /v1/version.
 var version = "dev"
+
+// Bounds of the shutdown phases that are not settings.
+const (
+	httpGrace  = 5 * time.Second // http.Server.Shutdown, then Close
+	flushGrace = 3 * time.Second // the telemetry flush
+)
 
 const usage = "usage: api | api healthcheck | api migrate"
 
@@ -59,9 +68,19 @@ func main() {
 		}
 		return
 	}
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := serve(log); err != nil {
-		log.Error("api stopped", "err", err)
+	log := logging.New(os.Stdout)
+	flush, err := telemetry.Setup(context.Background())
+	if err != nil {
+		log.Error("telemetry setup failed", "error_class", errclass.Of(err))
+		os.Exit(1)
+	}
+	// The shutdown sequence flushes before the pool closes; rest covers a
+	// failure that came before it.
+	f := &flushOnce{flush: flush}
+	serveErr := serve(log, f.call)
+	f.rest(log, flushGrace)
+	if serveErr != nil {
+		log.Error("api stopped", stopAttrs(serveErr)...)
 		os.Exit(1)
 	}
 }
@@ -97,7 +116,7 @@ func migrate(ctx context.Context, getenv func(string) string) error {
 }
 
 // healthcheck is the container's HEALTHCHECK: distroless has no shell or
-// curl, so the binary asks its own /livez. It
+// curl, so the binary asks its own /healthz. It
 // reads only HTTP_ADDR.
 func healthcheck(ctx context.Context, getenv func(string) string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -112,12 +131,12 @@ func healthcheck(ctx context.Context, getenv func(string) string) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("/livez answered %d", res.StatusCode)
+		return fmt.Errorf("/healthz answered %d", res.StatusCode)
 	}
 	return nil
 }
 
-// probeURL is /livez on the loopback, at the port the server listens on
+// probeURL is /healthz on the loopback, at the port the server listens on
 // (default 8080).
 func probeURL(getenv func(string) string) string {
 	port := "8080"
@@ -126,24 +145,53 @@ func probeURL(getenv func(string) string) string {
 			port = p
 		}
 	}
-	return "http://127.0.0.1:" + port + "/livez"
+	return "http://127.0.0.1:" + port + "/healthz"
 }
 
-func serve(log *slog.Logger) error {
+// stageError tags a startup failure with the stage of serve it came from.
+type stageError struct {
+	stage string
+	err   error
+}
+
+func (e *stageError) Error() string { return e.stage + ": " + e.err.Error() }
+func (e *stageError) Unwrap() error { return e.err }
+
+func atStage(stage string, err error) error { return &stageError{stage: stage, err: err} }
+
+// stopAttrs are the log fields of a failed serve: the stage and the class
+// of the error, and its text only for the configuration stage. Those
+// messages are authored in config/: they name the variable and may echo a
+// number, a duration or a date of a non-secret setting, never an address,
+// a URL, a key or an e-mail. The other stages (database, listener) can
+// carry a host, a user or SQL.
+func stopAttrs(err error) []any {
+	var se *stageError
+	if !errors.As(err, &se) {
+		return []any{"stage", "unknown", "error_class", errclass.Of(err)}
+	}
+	attrs := []any{"stage", se.stage, "error_class", errclass.Of(se.err)}
+	if se.stage == "config" {
+		attrs = append(attrs, "err", se.err)
+	}
+	return attrs
+}
+
+func serve(log *slog.Logger, flush func(context.Context) error) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	cfg, err := config.LoadLookup(os.LookupEnv)
 	if err != nil {
-		return err
+		return atStage("config", err)
 	}
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
-		return err
+		return atStage("db_open", err)
 	}
 	defer pool.Close()
 	if err := db.Ensure(ctx, pool, cfg.MigrateOnBoot); err != nil {
-		return err
+		return atStage("db_ensure", err)
 	}
 
 	now := time.Now
@@ -220,7 +268,7 @@ func serve(log *slog.Logger) error {
 	// YouTube's quota day ends at midnight Pacific time.
 	pacific, err := time.LoadLocation("America/Los_Angeles")
 	if err != nil {
-		return fmt.Errorf("load the quota day's time zone: %w", err)
+		return atStage("setup", fmt.Errorf("load the quota day's time zone: %w", err))
 	}
 	thumbs := curation.YouTubeThumbs{
 		Client: &http.Client{
@@ -326,28 +374,33 @@ func serve(log *slog.Logger) error {
 		sweep.Run(ctx, mailTicker.C, log, sweep.Job{Name: "mail", Run: worker.Drain})
 	}()
 
-	hs := &http.Server{Addr: cfg.Addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	count := &inflight{}
+	hs := &http.Server{Addr: cfg.Addr, Handler: count.wrap(srv.Handler()), ReadHeaderTimeout: 10 * time.Second}
+	seq := shutdownSteps{
+		NotReady: srv.BeginShutdown, Inflight: count, HTTP: hs, Shutdown: hs.Shutdown,
+		MailDone: mailDone, Flush: flush, Log: log,
+	}
+	times := shutdownTimes{
+		Drain: time.Duration(cfg.DrainSeconds) * time.Second,
+		Delay: time.Duration(cfg.ShutdownDelaySeconds) * time.Second,
+		HTTP:  httpGrace,
+		Mail:  mail.ShutdownGrace,
+		Flush: flushGrace,
+	}
 	drained := make(chan error, 1)
-	go func() {
-		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		drained <- hs.Shutdown(shutdown)
-	}()
+	listenFailed := make(chan struct{})
+	go shutdownOnSignal(ctx, listenFailed, func() error { return seq.run(times) }, drained)
 	log.Info("api listening", "addr", cfg.Addr)
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		return err
+		close(listenFailed)
+		return atStage("listen", err)
 	}
-	// ListenAndServe returns as soon as Shutdown starts; wait for the drain
-	// so in-flight requests finish before the pool closes.
-	drainErr := <-drained
-	// A send in flight is never cut mid-way: the pool closes after it.
-	if waitFor(mailDone, mail.ShutdownGrace) {
-		log.Info("mail: worker stopped")
-	} else {
-		log.Warn("mail: worker still sending at shutdown; the lease will retry it")
+	// ListenAndServe returns as soon as Shutdown starts; wait for the whole
+	// sequence so the pool closes only after it.
+	if err := <-drained; err != nil {
+		return atStage("shutdown", err)
 	}
-	return drainErr
+	return nil
 }
 
 // waitFor reports whether done closed within d.

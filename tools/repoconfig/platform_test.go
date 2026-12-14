@@ -1,74 +1,179 @@
 package repoconfig
 
 import (
+	"fmt"
 	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 )
 
+// platformComponents maps each service to its build context.
+var platformComponents = map[string]string{"api": "backend", "web": "app", "site": "site"}
+
+const platformLib = `^c4u-tech/c4u-workflows-lib/\.github/workflows/%s\.yml@[0-9a-f]{40}$`
+
 // Staging runs on a platform that builds, checks and publishes each image
 // itself and then deploys it, through a reusable workflow. A push to stg
-// calls it once per service, after the whole gate; nothing else does.
+// calls it once per service, after the whole gate; nothing else does. One
+// job per service, because the observability check needs each digest and a
+// matrix job returns only one.
 func TestStagingGoesThroughThePlatformPipeline(t *testing.T) {
 	ci := mustYAML(t, ".github/workflows/ci.yml")
-	job := Dig(ci, "jobs", "platform")
-	if job == nil {
-		t.Fatal("ci.yml has no platform job")
+	if Dig(ci, "jobs", "platform") != nil {
+		t.Error("ci.yml still has the matrix platform job, want one platform-<service> job each")
 	}
-	if got := strs(t, Dig(job, "needs")); !reflect.DeepEqual(got, []string{"ci-ok"}) {
-		t.Errorf("platform needs %v, want [ci-ok]", got)
-	}
-	// The same shape as the deploy job: ci-ok's own needs are skipped on a
-	// push, so success() would never let this job run.
-	wantIf := "${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'stg' }}"
-	if got := Dig(job, "if"); got != wantIf {
-		t.Errorf("platform if = %v, want %s", got, wantIf)
-	}
-	if got := Dig(job, "strategy", "fail-fast"); got != false {
-		t.Errorf("platform fail-fast = %v, want false: one service failing must not cancel the others", got)
-	}
-	include, _ := Dig(job, "strategy", "matrix", "include").([]any)
-	got := map[string]string{}
-	for _, e := range include {
-		c, _ := Dig(e, "component").(string)
-		ctx, _ := Dig(e, "context").(string)
-		got[c] = ctx
-	}
-	if want := map[string]string{"api": "backend", "web": "app", "site": "site"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("platform matrix = %v, want %v", got, want)
-	}
-	if got := Dig(job, "permissions"); !reflect.DeepEqual(got, map[string]any{"contents": "read", "packages": "write", "id-token": "write"}) {
-		t.Errorf("platform permissions %v, want contents read, packages write and id-token write", got)
-	}
-	uses, _ := Dig(job, "uses").(string)
-	if !regexp.MustCompile(`^c4u-tech/c4u-workflows-lib/\.github/workflows/build-image\.yml@[0-9a-f]{40}$`).MatchString(uses) {
-		t.Errorf("platform uses %q, want the build workflow pinned by commit SHA", uses)
-	}
-	for k, want := range map[string]string{
-		"context": "${{ matrix.context }}",
-		"image":   "ghcr.io/c4u-tech/telinhasegura-${{ matrix.component }}",
-		// Not the bare SHA: that tag is the one the images job publishes
-		// and the production deploy resolves.
-		"tag":                          "stg-${{ github.sha }}",
-		"build_args":                   "VERSION=${{ github.sha }}",
-		"service":                      "telinhasegura-${{ matrix.component }}",
-		"env":                          "stg",
-		"state_repository":             "${{ vars.DEPLOY_STATE_REPOSITORY }}",
-		"deploy_request_app_client_id": "${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}",
-	} {
-		if got := Dig(job, "with", k); got != want {
-			t.Errorf("platform with.%s = %v, want %s", k, got, want)
+	buildPin := regexp.MustCompile(fmt.Sprintf(platformLib, "build-image"))
+	for comp, ctx := range platformComponents {
+		name := "platform-" + comp
+		job := Dig(ci, "jobs", name)
+		if job == nil {
+			t.Errorf("ci.yml has no %s job", name)
+			continue
+		}
+		if got := strs(t, Dig(job, "needs")); !reflect.DeepEqual(got, []string{"ci-ok"}) {
+			t.Errorf("%s needs %v, want [ci-ok]", name, got)
+		}
+		// The same shape as the deploy job: ci-ok's own needs are skipped on a
+		// push, so success() would never let this job run.
+		wantIf := "${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'stg' }}"
+		if got := Dig(job, "if"); got != wantIf {
+			t.Errorf("%s if = %v, want %s", name, got, wantIf)
+		}
+		if Dig(job, "strategy") != nil {
+			t.Errorf("%s has a strategy, want a plain job", name)
+		}
+		// attestations: write signs the provenance the reuse check reads.
+		if got := Dig(job, "permissions"); !reflect.DeepEqual(got, map[string]any{"contents": "read", "packages": "write", "id-token": "write", "attestations": "write"}) {
+			t.Errorf("%s permissions %v, want contents read, packages write, id-token write and attestations write", name, got)
+		}
+		uses, _ := Dig(job, "uses").(string)
+		if !buildPin.MatchString(uses) {
+			t.Errorf("%s uses %q, want the build workflow pinned by commit SHA", name, uses)
+		}
+		for k, want := range map[string]string{
+			"context": ctx,
+			"image":   "ghcr.io/c4u-tech/telinhasegura-" + comp,
+			// Not the bare SHA: that tag is the one the images job publishes
+			// and the production deploy resolves.
+			"tag":                          "stg-${{ github.sha }}",
+			"reuse_paths":                  ctx,
+			"service":                      "telinhasegura-" + comp,
+			"env":                          "stg",
+			"state_repository":             "${{ vars.DEPLOY_STATE_REPOSITORY }}",
+			"deploy_request_app_client_id": "${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}",
+			// Off, the push still builds, checks and publishes, and asks for
+			// no deploy: only the exact word turns it on.
+			"deploy": "${{ vars.PLATFORM_DEPLOY_STG == 'true' }}",
+		} {
+			if got := Dig(job, "with", k); got != want {
+				t.Errorf("%s with.%s = %v, want %s", name, k, got, want)
+			}
+		}
+		if got := Dig(job, "with", "build_args"); got != nil {
+			t.Errorf("%s with.build_args = %v, want none: the version is no build input", name, got)
+		}
+		// The one secret it needs, by name: never the whole set.
+		if got := Dig(job, "secrets"); !reflect.DeepEqual(got, map[string]any{"deploy_request_app_private_key": "${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}"}) {
+			t.Errorf("%s secrets = %v, want only the deploy request key, by name", name, got)
 		}
 	}
-	// Off, the push still builds, checks and publishes, and asks for no
-	// deploy: only the exact word turns it on.
-	if got := Dig(job, "with", "deploy"); got != "${{ vars.PLATFORM_DEPLOY_STG == 'true' }}" {
-		t.Errorf("platform with.deploy = %v, want the PLATFORM_DEPLOY_STG switch", got)
+}
+
+// Each built image is checked against the observability standard, by its
+// digest. The check only reads the package, and it runs beside the staging
+// deploy, which never waits for it: it is not part of ci-ok either.
+func TestEveryPlatformImageIsCheckedForObservability(t *testing.T) {
+	ci := mustYAML(t, ".github/workflows/ci.yml")
+	buildPin := regexp.MustCompile(fmt.Sprintf(platformLib, "build-image"))
+	checkPin := regexp.MustCompile(fmt.Sprintf(platformLib, "check-observability"))
+	for comp := range platformComponents {
+		name := "observability-" + comp
+		build := "platform-" + comp
+		job := Dig(ci, "jobs", name)
+		if job == nil {
+			t.Errorf("ci.yml has no %s job", name)
+			continue
+		}
+		if got := strs(t, Dig(job, "needs")); !reflect.DeepEqual(got, []string{build}) {
+			t.Errorf("%s needs %v, want [%s]", name, got, build)
+		}
+		if got := Dig(job, "permissions"); !reflect.DeepEqual(got, map[string]any{"contents": "read", "packages": "read", "id-token": "write"}) {
+			t.Errorf("%s permissions %v, want contents read, packages read and id-token write", name, got)
+		}
+		uses, _ := Dig(job, "uses").(string)
+		if !checkPin.MatchString(uses) {
+			t.Errorf("%s uses %q, want the check workflow pinned by commit SHA", name, uses)
+		}
+		buildUses, _ := Dig(ci, "jobs", build, "uses").(string)
+		if checkPin.MatchString(uses) && buildPin.MatchString(buildUses) && uses[strings.Index(uses, "@"):] != buildUses[strings.Index(buildUses, "@"):] {
+			t.Errorf("%s and %s are pinned to different library commits", name, build)
+		}
+		for k, want := range map[string]string{
+			"image":   "ghcr.io/c4u-tech/telinhasegura-" + comp + "@${{ needs." + build + ".outputs.digest }}",
+			"service": "telinhasegura-" + comp,
+		} {
+			if got := Dig(job, "with", k); got != want {
+				t.Errorf("%s with.%s = %v, want %s", name, k, got, want)
+			}
+		}
+		if comp == "api" {
+			if got := Dig(job, "with", "request_path"); got != "/v1/version" {
+				t.Errorf("%s request_path = %v, want /v1/version", name, got)
+			}
+			if got := Dig(job, "with", "compose_file"); got != "deploy/check/compose.yaml" {
+				t.Errorf("%s compose_file = %v, want deploy/check/compose.yaml", name, got)
+			}
+			if got := Dig(job, "with", "profile"); got != nil {
+				t.Errorf("%s profile = %v, want the default service profile", name, got)
+			}
+			env, _ := Dig(job, "with", "env").(string)
+			// SHUTDOWN_DELAY_SECONDS is read by the backend from the shutdown
+			// change onward: not dead, do not delete it.
+			for _, line := range []string{"DATABASE_URL=", "APP_BASE_URL=", "STAFF_MFA_REQUIRED=false", "SHUTDOWN_DELAY_SECONDS=0"} {
+				if !strings.Contains(env, line) {
+					t.Errorf("%s env lacks %s", name, line)
+				}
+			}
+			if !strings.Contains(env, "@postgres:5432/") {
+				t.Errorf("%s env DATABASE_URL does not reach the compose postgres service", name)
+			}
+			continue
+		}
+		if got := Dig(job, "with", "profile"); got != "static" {
+			t.Errorf("%s profile = %v, want static", name, got)
+		}
+		// The web image refuses to start without an API origin (render-config.sh),
+		// so the check gives it the values the repository's static smoke test uses;
+		// the site image needs none.
+		wantEnv := map[string]any{"web": "API_BASE_URL=https://api.test\nGOOGLE_CLIENT_ID=g1\n", "site": nil}[comp]
+		if got := Dig(job, "with", "env"); got != wantEnv {
+			t.Errorf("%s env = %q, want %q", name, got, wantEnv)
+		}
+		if got := Dig(job, "with", "request_path"); got != "/" {
+			t.Errorf("%s request_path = %v, want /", name, got)
+		}
 	}
-	// The one secret it needs, by name: never the whole set.
-	if got := Dig(job, "secrets"); !reflect.DeepEqual(got, map[string]any{"deploy_request_app_private_key": "${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}"}) {
-		t.Errorf("platform secrets = %v, want only the deploy request key, by name", got)
+	// The staging deploy and the gate never wait for the checks.
+	for _, other := range []string{"deploy", "ci-ok"} {
+		for _, n := range strs(t, Dig(ci, "jobs", other, "needs")) {
+			if strings.HasPrefix(n, "observability-") {
+				t.Errorf("%s waits for %s", other, n)
+			}
+		}
+	}
+}
+
+// The compose file the API check starts holds a Postgres pinned by digest,
+// with a healthcheck so the check waits for it.
+func TestObservabilityCheckComposeStartsPinnedPostgres(t *testing.T) {
+	compose := mustYAML(t, "deploy/check/compose.yaml")
+	image, _ := Dig(compose, "services", "postgres", "image").(string)
+	if !regexp.MustCompile(`^postgres:19@sha256:[0-9a-f]{64}$`).MatchString(image) {
+		t.Errorf("compose postgres image = %q, want postgres:19 pinned by digest", image)
+	}
+	if Dig(compose, "services", "postgres", "healthcheck") == nil {
+		t.Error("compose postgres has no healthcheck: --wait would not wait for it")
 	}
 }
 

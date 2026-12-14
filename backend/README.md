@@ -54,6 +54,14 @@ The API listens on `HTTP_ADDR` when it is set; otherwise on every
 interface at `PORT`, when a platform provides it; otherwise on `:8080`. A
 `PORT` that is not a port number stops the API from starting.
 
+Shutdown. On SIGTERM `/readyz` answers 503 first, and the process keeps
+serving for at least `SHUTDOWN_DELAY_SECONDS` (default `5`, from `0` to `600`)
+so whatever routes traffic stops sending new requests. It then waits for
+requests in flight, up to `DRAIN_SECONDS` in all (default `30`, from `0` to
+`600`), closes the listener, waits for the mail worker, flushes telemetry
+and closes the database pool. Keep the stop grace of the runtime above
+`DRAIN_SECONDS` plus about 10 seconds, or lower the two settings.
+
 Email. Every message goes to the `mail_outbox` table and a
 worker in the API delivers it every `MAIL_POLL_INTERVAL` (default `5s`,
 from `1s` to `1m`), retrying transient failures and dropping a message
@@ -127,12 +135,17 @@ Privileged MFA:
 Health:
 
 - `GET /livez`: the process answers, with no I/O, and reports the build
-  (`{"version":"<sha>"}`, `dev` in a local build). The container's
-  `HEALTHCHECK` runs `api healthcheck`, which asks it on
-  `127.0.0.1:<the port the API listens on>` with a 2 s timeout.
-- `GET /healthz`: 200 when the database answers a ping within 2 s, else
-  `503 unavailable`. For outside monitoring, never for the container's
-  healthcheck: a database blip must not restart the API.
+  (`{"version":"<sha>"}`, `dev` in a local build).
+- `GET /v1/version`: the running version, `{"version":"<sha>"}`: the
+  `service.version` in `OTEL_RESOURCE_ATTRIBUTES` when the environment sets
+  one, else the build value, else `dev`. Public, on the per-IP budget.
+- `GET /healthz`: the process answers, with no I/O and no database; an
+  empty 200. The container's `HEALTHCHECK` runs `api healthcheck`, which
+  asks it on `127.0.0.1:<the port the API listens on>` with a 2 s
+  timeout. Also for outside monitoring.
+- `GET /readyz`: 200 when the database answers a ping within 2 s and the
+  API is not shutting down, else `503 unavailable`. Never for the
+  container's healthcheck: a database blip must not restart the API.
 
 Hosted values per environment are set in the deployment platform, never
 in the repository.
@@ -164,7 +177,7 @@ API needs a direct connection to Postgres, not a transaction-mode pooler.
 
 `backend/Dockerfile` builds `api` (the entrypoint) and `admin` into a
 distroless, non-root image; `VERSION` sets what `/livez`
-reports. From the repository root:
+and `/v1/version` report. From the repository root:
 
 ```bash
 docker build --build-arg VERSION=$(git rev-parse HEAD) -t telinhasegura-api backend

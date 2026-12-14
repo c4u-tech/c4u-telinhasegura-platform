@@ -10,6 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 )
 
 type Event string
@@ -131,7 +133,7 @@ func (s Store) Record(ctx context.Context, accountID string, e Event) {
 	}
 	// A client disconnect must not drop the audit row of what already happened.
 	if _, err := s.Pool.Exec(context.WithoutCancel(ctx), `INSERT INTO audit_events (account_id, event, occurred_at) VALUES ($1, $2, $3)`, id, string(e), s.Now()); err != nil {
-		s.Log.Error("audit: record failed", "event", string(e), "err", err)
+		s.Log.ErrorContext(ctx, "audit: record failed", "event", string(e), "error_class", errclass.Of(err))
 	}
 }
 
@@ -165,7 +167,7 @@ func actionArgs(a Action, at time.Time) []any {
 func (s Store) RecordAction(ctx context.Context, a Action) {
 	// A client disconnect must not drop the audit row of what already happened.
 	if _, err := s.Pool.Exec(context.WithoutCancel(ctx), insertAction, actionArgs(a, s.Now())...); err != nil {
-		s.Log.Error("audit: record failed", "event", string(a.Event), "err", err)
+		s.Log.ErrorContext(ctx, "audit: record failed", "event", string(a.Event), "error_class", errclass.Of(err))
 	}
 }
 

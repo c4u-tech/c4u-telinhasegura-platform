@@ -59,6 +59,34 @@ common_headers() {
   done
 }
 
+# The static profile of the observability standard, the same for both images:
+# the probes answer and leave no line, every standard output line is JSON, a
+# valid traceparent leaves its ids, and the query never reaches url.path.
+tp_trace=0af7651916cd43dd8448eb211c80319c
+tp_span=b7ad6b7169203331
+profile() {
+  command -v jq >/dev/null 2>&1 || fail "jq is required"
+  [ "$(status /healthz)" = 200 ] || fail "/healthz did not answer 200"
+  [ "$(status /readyz)" = 200 ] || fail "/readyz did not answer 200"
+  curl -fsS -o /dev/null -H "traceparent: 00-$tp_trace-$tp_span-01" "http://127.0.0.1:$port/?probe=trace"
+  curl -fsS -o /dev/null "http://127.0.0.1:$port/?x=1"
+  # The access log is written after the response: give it a moment.
+  sleep 1
+  out="$(docker logs "$c" 2>/dev/null)"
+  [ -n "$out" ] || fail "the standard output is empty"
+  printf '%s\n' "$out" | jq -e . >/dev/null || fail "a standard output line is not JSON"
+  printf '%s\n' "$out" | jq -e --arg t "$tp_trace" --arg s "$tp_span" \
+    'select(.trace_id == $t and .span_id == $s)' >/dev/null ||
+    fail "no line carries the trace_id and span_id of the traceparent"
+  printf '%s\n' "$out" | jq -e 'select(."url.path" == "/" and (has("trace_id") | not))' >/dev/null ||
+    fail "the request without a traceparent has no line without trace ids"
+  printf '%s\n' "$out" | jq -e 'select(."url.path" | test("[?]|probe|x=1"))' >/dev/null &&
+    fail "a url.path carries the query"
+  printf '%s\n' "$out" | jq -e 'select(."url.path" | test("^/(healthz|readyz)"))' >/dev/null &&
+    fail "a probe left a log line"
+  return 0
+}
+
 case "$kind" in
   web)
     refuses -e API_BASE_URL=
@@ -80,6 +108,7 @@ case "$kind" in
     [ "$(status /canvaskit/canvaskit.wasm)" = 200 ] || fail "the image does not serve CanvasKit"
     common_headers / /config.json /verificar-email
     has_header / "content-security-policy: .*connect-src 'self' https://api.test "
+    profile
     ;;
   site)
     start
@@ -96,6 +125,7 @@ case "$kind" in
       fail "the 404 page is not 404.html"
     common_headers /
     has_header / "content-security-policy: default-src 'self'; frame-ancestors 'none'"
+    profile
     ;;
   *) fail "unknown kind $kind (web or site)" ;;
 esac

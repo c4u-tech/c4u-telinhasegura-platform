@@ -6,6 +6,7 @@ import (
 
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/appleid"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/audit"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/idtoken"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/mail"
 	"github.com/jackc/pgx/v5"
@@ -53,7 +54,7 @@ func (s *Service) DeleteAccount(ctx context.Context, accountID string, apple *Ap
 	}
 	// Best effort: the erasure already took effect.
 	if err := s.d.Mail.Send(ctx, msgAccountDeleted(email)); err != nil {
-		s.d.Log.Error("privacy: deletion notice not sent", "err", err)
+		s.d.Log.ErrorContext(ctx, "privacy: deletion notice not sent", "error_class", errclass.Of(err))
 	}
 	return nil
 }
@@ -72,7 +73,7 @@ func (s *Service) revokeApple(ctx context.Context, accountID string, apple *Appl
 		return false, err
 	}
 	if s.d.Apple == nil {
-		s.d.Log.Error("privacy: Apple revocation skipped", "class", "unconfigured")
+		s.d.Log.ErrorContext(ctx, "privacy: Apple revocation skipped", "class", "unconfigured")
 		return true, nil
 	}
 	if apple == nil {
@@ -80,7 +81,7 @@ func (s *Service) revokeApple(ctx context.Context, accountID string, apple *Appl
 	}
 	c, err := s.d.IDTokens.Verify(ctx, idtoken.Apple, apple.IdentityToken)
 	if errors.Is(err, idtoken.ErrDisabled) {
-		s.d.Log.Error("privacy: Apple revocation skipped", "class", "unconfigured")
+		s.d.Log.ErrorContext(ctx, "privacy: Apple revocation skipped", "class", "unconfigured")
 		return true, nil
 	}
 	if err != nil || c.Subject != subject {
@@ -93,7 +94,7 @@ func (s *Service) revokeApple(ctx context.Context, accountID string, apple *Appl
 	case errors.Is(err, appleid.ErrInvalidGrant):
 		return false, ErrAppleAuthorizationInvalid
 	default:
-		s.d.Log.Error("privacy: Apple revocation failed", "class", appleid.Class(err))
+		s.d.Log.ErrorContext(ctx, "privacy: Apple revocation failed", "class", appleid.Class(err))
 		return true, nil
 	}
 }
