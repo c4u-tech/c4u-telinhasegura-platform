@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"sort"
 
-	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -17,16 +16,18 @@ var migrations embed.FS
 
 // Open builds the pool with a tracer that makes a client span per query,
 // named by the SQL operation. A span may carry the statement text with its
-// placeholders; it never carries a parameter value: the tracer records none
+// placeholders; it never carries a parameter value (the tracer records none
 // unless WithIncludeQueryParameters is passed, which must never be added
-// here. The span's tracer comes from the global provider at this call; with
-// none configured it is a no-op.
+// here), nor an error message (Postgres quotes the offending value, so a
+// failed span gets the error class only, see tracer.go), nor the connection
+// details. The span's tracer comes from the global provider at this call;
+// with none configured it is a no-op.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("db: open: %w", err)
 	}
-	cfg.ConnConfig.Tracer = otelpgx.NewTracer()
+	cfg.ConnConfig.Tracer = newTracer()
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("db: open: %w", err)
