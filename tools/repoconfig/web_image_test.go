@@ -76,3 +76,18 @@ func TestTheWebSmokeAsksForCanvasKit(t *testing.T) {
 		t.Error("scripts/static-smoke.sh does not ask the web image for /canvaskit/canvaskit.wasm")
 	}
 }
+
+// The static profile is proved by the smoke test, on both images: the two
+// probes, a standard output of JSON lines only, the trace ids of a valid
+// traceparent, no query in url.path, and no line for a probe.
+func TestTheStaticSmokeChecksTheProfile(t *testing.T) {
+	body := read(t, "scripts/static-smoke.sh")
+	for _, want := range []string{
+		"/healthz", "/readyz", "traceparent: 00-", "trace_id", "span_id",
+		"?x=1", "url.path", "jq -e",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("scripts/static-smoke.sh does not check %q", want)
+		}
+	}
+}
