@@ -3,7 +3,6 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net"
 	"net/http"
@@ -71,23 +70,12 @@ func get(h http.Handler, path string) *httptest.ResponseRecorder {
 	return rec
 }
 
-func TestLivezReportsTheVersionWithoutTheDatabase(t *testing.T) {
+// The liveness route the old healthcheck probed is gone: /healthz is the
+// one route that says the process answers.
+func TestLivezIsGone(t *testing.T) {
 	srv := &httpapi.Server{Pool: silentPool(t), Log: slog.New(slog.DiscardHandler), Version: "abc123"}
-	start := time.Now()
-	rec := get(srv.Handler(), "/livez")
-	if rec.Code != http.StatusOK || time.Since(start) > 500*time.Millisecond {
-		t.Fatalf("status %d after %s, want 200 at once", rec.Code, time.Since(start))
-	}
-	var body map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body) != 1 || body["version"] != "abc123" {
-		t.Fatalf("body %s, want {\"version\":\"abc123\"}", rec.Body)
-	}
-	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
-		t.Fatalf("Content-Type %q", ct)
-	}
-	srv.Version = ""
-	if rec := get(srv.Handler(), "/livez"); !bytes.Contains(rec.Body.Bytes(), []byte(`"version":"dev"`)) {
-		t.Fatalf("unset version: %s, want dev", rec.Body)
+	if rec := get(srv.Handler(), "/livez"); rec.Code != http.StatusNotFound {
+		t.Fatalf("status %d, want 404", rec.Code)
 	}
 }
 
