@@ -36,7 +36,7 @@ func TestScannedCoversConfigAndDocsButNotThisPackage(t *testing.T) {
 	cases := map[string]bool{
 		"CONTRIBUTING.md":              true,
 		"Makefile":                     true,
-		"scripts/back-merge.sh":        true,
+		"scripts/store-tag.sh":         true,
 		".github/workflows/ci.yml":     true,
 		".github/rulesets/dev.json":    true,
 		"docs/development/setup.md":    true,

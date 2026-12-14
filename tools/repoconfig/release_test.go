@@ -1,6 +1,8 @@
 package repoconfig
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -66,25 +68,29 @@ func TestAppReleasesIgnoreTheAppsTooling(t *testing.T) {
 
 var semver = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
-func TestReleaseWorkflowRunsOnPushesToPrdOnly(t *testing.T) {
+// One workflow, two moments: a push to dev cuts versions, a push to prd
+// sends a new app version to the stores.
+func TestReleaseWorkflowRunsOnPushesToDevAndPrd(t *testing.T) {
 	wf := mustYAML(t, ".github/workflows/release.yml")
 	on, _ := Dig(wf, "on").(map[string]any)
 	if len(on) != 1 || on["push"] == nil {
 		t.Fatalf("on = %v, want only push", on)
 	}
-	if got := strs(t, Dig(on, "push", "branches")); !reflect.DeepEqual(got, []string{"prd"}) {
-		t.Errorf("push branches = %v, want [prd]", got)
+	if got := strs(t, Dig(on, "push", "branches")); !reflect.DeepEqual(got, []string{"dev", "prd"}) {
+		t.Errorf("push branches = %v, want [dev prd]", got)
 	}
 }
 
-func TestReleaseJobsAskOnlyForContentsAndPullRequests(t *testing.T) {
+func TestReleaseJobsAskOnlyForWhatTheyUse(t *testing.T) {
 	wf := mustYAML(t, ".github/workflows/release.yml")
 	if top, ok := Dig(wf, "permissions").(map[string]any); !ok || len(top) != 0 {
 		t.Errorf("top-level permissions = %v, want {}", Dig(wf, "permissions"))
 	}
 	jobs, _ := Dig(wf, "jobs").(map[string]any)
-	want := map[string]any{"contents": "write", "pull-requests": "write"}
-	for _, name := range []string{"release", "back-merge"} {
+	for name, want := range map[string]map[string]any{
+		"release":   {"contents": "write", "pull-requests": "write"},
+		"store-tag": {"contents": "read"},
+	} {
 		if _, ok := jobs[name]; !ok {
 			t.Errorf("job %s missing", name)
 			continue
@@ -94,7 +100,7 @@ func TestReleaseJobsAskOnlyForContentsAndPullRequests(t *testing.T) {
 		}
 	}
 	if len(jobs) != 3 {
-		t.Errorf("jobs = %d, want release, back-merge and store", len(jobs))
+		t.Errorf("jobs = %d, want release, store-tag and store", len(jobs))
 	}
 }
 
@@ -110,9 +116,14 @@ func stepUsing(t *testing.T, job any, prefix string) map[string]any {
 	return nil
 }
 
-func TestReleaseJobRunsReleasePleaseOnPrd(t *testing.T) {
+// Versions are cut where the work lands: release-please keeps its release
+// pull requests open on dev, and merging one tags the commit on dev.
+func TestReleaseJobRunsReleasePleaseOnDev(t *testing.T) {
 	wf := mustYAML(t, ".github/workflows/release.yml")
 	job := Dig(wf, "jobs", "release")
+	if got := Dig(job, "if"); got != "${{ github.ref_name == 'dev' }}" {
+		t.Errorf("release if = %v, want only on dev", got)
+	}
 	step := stepUsing(t, job, "googleapis/release-please-action@")
 	if step["id"] != "release" {
 		t.Errorf("release-please step id = %v, want release", step["id"])
@@ -120,49 +131,28 @@ func TestReleaseJobRunsReleasePleaseOnPrd(t *testing.T) {
 	wantWith := map[string]any{
 		"config-file":   "release-please-config.json",
 		"manifest-file": ".release-please-manifest.json",
-		"target-branch": "prd",
+		"target-branch": "dev",
 		"token":         botToken,
 	}
 	if got := Dig(step, "with"); !reflect.DeepEqual(got, wantWith) {
 		t.Errorf("release-please with = %v, want %v", got, wantWith)
 	}
-	if got := Dig(job, "outputs", "releases_created"); got != "${{ steps.release.outputs.releases_created }}" {
-		t.Errorf("release outputs.releases_created = %v", got)
-	}
-	if got := Dig(job, "outputs", "app_release_created"); got != "${{ steps.release.outputs['app--release_created'] }}" {
-		t.Errorf("release outputs.app_release_created = %v", got)
-	}
-	if got := Dig(job, "outputs", "app_tag"); got != "${{ steps.release.outputs['app--tag_name'] }}" {
-		t.Errorf("release outputs.app_tag = %v", got)
+	// Nothing downstream reads the release: the stores start from the push
+	// to prd.
+	if got := Dig(job, "outputs"); got != nil {
+		t.Errorf("release outputs = %v, want none", got)
 	}
 }
 
-// The back-merge runs in the same workflow, on every prd push.
-func TestBackMergeRunsOnEveryPrdPush(t *testing.T) {
+// prd only ever receives commits that are already on dev and stg, so nothing
+// flows back down.
+func TestNothingMergesPrdBackDown(t *testing.T) {
 	wf := mustYAML(t, ".github/workflows/release.yml")
-	job := Dig(wf, "jobs", "back-merge")
-	if got := strs(t, Dig(job, "needs")); !reflect.DeepEqual(got, []string{"release"}) {
-		t.Errorf("back-merge needs %v, want [release]", got)
+	if Dig(wf, "jobs", "back-merge") != nil {
+		t.Error("release.yml still has the back-merge job")
 	}
-	if got := Dig(job, "if"); got != nil {
-		t.Errorf("back-merge must run on every prd push, but has if = %v", got)
-	}
-	checkout := stepUsing(t, job, "actions/checkout@")
-	if got := Dig(checkout, "with", "fetch-depth"); got != 0 {
-		t.Errorf("checkout fetch-depth = %v, want 0", got)
-	}
-	steps, _ := Dig(job, "steps").([]any)
-	var run map[string]any
-	for _, s := range steps {
-		if r, _ := Dig(s, "run").(string); strings.Contains(r, "sh scripts/back-merge.sh") {
-			run = s.(map[string]any)
-		}
-	}
-	if run == nil {
-		t.Fatal("no step runs sh scripts/back-merge.sh")
-	}
-	if got := Dig(run, "env", "GH_TOKEN"); got != botToken {
-		t.Errorf("back-merge GH_TOKEN = %v, want %s", got, botToken)
+	if _, err := os.Stat(filepath.Join(Root(), "scripts", "back-merge.sh")); err == nil {
+		t.Error("scripts/back-merge.sh still exists")
 	}
 }
 
@@ -171,7 +161,7 @@ func TestBackMergeRunsOnEveryPrdPush(t *testing.T) {
 // never from a personal access token.
 func TestReleaseJobsMintTheTokenFromAGitHubApp(t *testing.T) {
 	wf := mustYAML(t, ".github/workflows/release.yml")
-	for _, name := range []string{"release", "back-merge"} {
+	for _, name := range []string{"release"} {
 		job := Dig(wf, "jobs", name)
 		steps, _ := Dig(job, "steps").([]any)
 		if len(steps) == 0 {
@@ -201,21 +191,60 @@ func TestReleaseJobsMintTheTokenFromAGitHubApp(t *testing.T) {
 	}
 }
 
-// A new app version goes to the stores with the tag release-please just
-// made; calling the workflow does not depend on which token made the tag.
+// A push to prd that brings an app release tag sends that version to the
+// stores. The tag is looked up in the commits the push brought, so a push
+// with no app release sends nothing.
+func TestAPushToPrdFindsTheAppTagItBrought(t *testing.T) {
+	wf := mustYAML(t, ".github/workflows/release.yml")
+	job := Dig(wf, "jobs", "store-tag")
+	if got := Dig(job, "if"); got != "${{ github.ref_name == 'prd' }}" {
+		t.Errorf("store-tag if = %v, want only on prd", got)
+	}
+	if got := Dig(job, "needs"); got != nil {
+		t.Errorf("store-tag needs %v, want none: the release job is skipped on prd", got)
+	}
+	if got := Dig(job, "outputs", "tag"); got != "${{ steps.tag.outputs.tag }}" {
+		t.Errorf("store-tag outputs.tag = %v", got)
+	}
+	checkout := stepUsing(t, job, "actions/checkout@")
+	if got := Dig(checkout, "with", "fetch-depth"); got != 0 {
+		t.Errorf("checkout fetch-depth = %v, want 0", got)
+	}
+	if got := Dig(checkout, "with", "fetch-tags"); got != true {
+		t.Errorf("checkout fetch-tags = %v, want true", got)
+	}
+	steps, _ := Dig(job, "steps").([]any)
+	var run map[string]any
+	for _, s := range steps {
+		if r, _ := Dig(s, "run").(string); strings.Contains(r, `sh scripts/store-tag.sh "$BEFORE" "$AFTER"`) {
+			run = s.(map[string]any)
+		}
+	}
+	if run == nil {
+		t.Fatal(`no step runs sh scripts/store-tag.sh "$BEFORE" "$AFTER"`)
+	}
+	if run["id"] != "tag" {
+		t.Errorf("the step id = %v, want tag", run["id"])
+	}
+	want := map[string]any{"BEFORE": "${{ github.event.before }}", "AFTER": "${{ github.sha }}"}
+	if got := Dig(run, "env"); !reflect.DeepEqual(got, want) {
+		t.Errorf("the step env = %v, want %v", got, want)
+	}
+}
+
 func TestReleaseCallsStoreForANewAppVersion(t *testing.T) {
 	wf := mustYAML(t, ".github/workflows/release.yml")
 	job := Dig(wf, "jobs", "store")
-	if got := strs(t, Dig(job, "needs")); !reflect.DeepEqual(got, []string{"release"}) {
-		t.Errorf("store needs %v, want [release]", got)
+	if got := strs(t, Dig(job, "needs")); !reflect.DeepEqual(got, []string{"store-tag"}) {
+		t.Errorf("store needs %v, want [store-tag]", got)
 	}
-	if got := Dig(job, "if"); got != "${{ needs.release.outputs.app_release_created == 'true' }}" {
+	if got := Dig(job, "if"); got != "${{ needs.store-tag.outputs.tag != '' }}" {
 		t.Errorf("store if = %v", got)
 	}
 	if got := Dig(job, "uses"); got != "./.github/workflows/store.yml" {
 		t.Errorf("store uses %v", got)
 	}
-	if got := Dig(job, "with", "tag"); got != "${{ needs.release.outputs.app_tag }}" {
+	if got := Dig(job, "with", "tag"); got != "${{ needs.store-tag.outputs.tag }}" {
 		t.Errorf("store with.tag = %v", got)
 	}
 	// The store secrets live in environments, and a called workflow's jobs
@@ -228,20 +257,20 @@ func TestReleaseCallsStoreForANewAppVersion(t *testing.T) {
 	}
 }
 
-// Only the release and back-merge jobs queue behind each other: the store
-// job may wait days for approval and must not hold back later prd pushes.
-func TestReleaseConcurrencyCoversOnlyTheReleaseAndBackMergeJobs(t *testing.T) {
+// Only the release job queues behind itself: the store job may wait days
+// for approval and must not hold back later pushes.
+func TestReleaseConcurrencyCoversOnlyTheReleaseJob(t *testing.T) {
 	wf := mustYAML(t, ".github/workflows/release.yml")
 	if got, ok := wf["concurrency"]; ok {
 		t.Errorf("workflow-level concurrency = %v, want none", got)
 	}
 	want := map[string]any{"group": "release", "cancel-in-progress": false}
-	for _, name := range []string{"release", "back-merge"} {
-		if got := Dig(wf, "jobs", name, "concurrency"); !reflect.DeepEqual(got, want) {
-			t.Errorf("job %s concurrency = %v, want %v", name, got, want)
-		}
+	if got := Dig(wf, "jobs", "release", "concurrency"); !reflect.DeepEqual(got, want) {
+		t.Errorf("job release concurrency = %v, want %v", got, want)
 	}
-	if got := Dig(wf, "jobs", "store", "concurrency"); got != nil {
-		t.Errorf("store job concurrency = %v, want none", got)
+	for _, name := range []string{"store-tag", "store"} {
+		if got := Dig(wf, "jobs", name, "concurrency"); got != nil {
+			t.Errorf("%s job concurrency = %v, want none", name, got)
+		}
 	}
 }
