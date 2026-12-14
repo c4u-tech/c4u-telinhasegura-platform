@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/curation"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/session"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // A moderation handler reached without withRole (a route registered with
@@ -28,5 +31,32 @@ func TestModerateWithoutWithRoleFailsInternal(t *testing.T) {
 
 	if w.Code != http.StatusInternalServerError || acted {
 		t.Fatalf("status %d, acted %v", w.Code, acted)
+	}
+}
+
+// The catch-all failure path logs the class of a database error, never its
+// text: pgx errors can quote the SQL and the values bound to it.
+func TestARequestFailureDoesNotLogTheDatabaseMessage(t *testing.T) {
+	var out bytes.Buffer
+	s := &Server{Log: slog.New(slog.NewJSONHandler(&out, nil))}
+	dbErr := fmt.Errorf("insert: %w", &pgconn.PgError{
+		Code:    "23505",
+		Message: `duplicate key value (kid@example.test) in "INSERT INTO accounts (email) VALUES ($1)"`,
+	})
+
+	w := httptest.NewRecorder()
+	s.fail(w, dbErr)
+
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d, want 500", w.Code)
+	}
+	line := out.String()
+	for _, leaked := range []string{"kid@example.test", "INSERT INTO", "duplicate key"} {
+		if strings.Contains(line, leaked) {
+			t.Fatalf("log line leaks %q: %s", leaked, line)
+		}
+	}
+	if !strings.Contains(line, `"error_class":"pg 23505"`) {
+		t.Fatalf("log line has no error_class: %s", line)
 	}
 }

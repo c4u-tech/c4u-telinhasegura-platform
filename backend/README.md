@@ -5,7 +5,7 @@ The Go API. Gates run from the repository root: `make check`.
 ## Postgres for tests and local runs
 
 ```bash
-docker run -d --name ts-pg -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:17
+docker run -d --name ts-pg -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:19
 export TEST_DATABASE_URL="postgres://postgres:postgres@localhost:$(docker port ts-pg 5432/tcp | sed -n 's/.*:\([0-9][0-9]*\)$/\1/p' | head -n1)/postgres?sslmode=disable"
 ```
 
@@ -46,7 +46,21 @@ inside it has its `X-Forwarded-For` read, from the right, skipping listed
 addresses, so the per-IP limits key on the client. List only the proxy's
 own network: a range as wide as `0.0.0.0/0` hands the key to the client.
 Unset (the default), the limits key on the TCP peer. A malformed entry
-stops the API from starting.
+stops the API from starting. `TRUSTED_PROXY` is read as the same setting,
+the name some platforms give it; with both set to different lists the API
+refuses to start, rather than guess which peers to trust.
+
+The API listens on `HTTP_ADDR` when it is set; otherwise on every
+interface at `PORT`, when a platform provides it; otherwise on `:8080`. A
+`PORT` that is not a port number stops the API from starting.
+
+Shutdown. On SIGTERM `/readyz` answers 503 first, and the process keeps
+serving for at least `SHUTDOWN_DELAY_SECONDS` (default `5`, from `0` to `600`)
+so whatever routes traffic stops sending new requests. It then waits for
+requests in flight, up to `DRAIN_SECONDS` in all (default `30`, from `0` to
+`600`), closes the listener, waits for the mail worker, flushes telemetry
+and closes the database pool. Keep the stop grace of the runtime above
+`DRAIN_SECONDS` plus about 10 seconds, or lower the two settings.
 
 Email. Every message goes to the `mail_outbox` table and a
 worker in the API delivers it every `MAIL_POLL_INTERVAL` (default `5s`,
@@ -114,24 +128,37 @@ Privileged MFA:
   challenge in the last 30 minutes. While on, it needs `STAFF_MFA_KEY`,
   or the API refuses to start. `make api` keeps a local key in
   `backend/tmp/staff-mfa.key`, made on its first run.
+- `MIGRATE_ON_BOOT` (default on; off only when exactly `false`): the
+  server applies the pending migrations as it starts. Off, it applies
+  none and refuses to start while one is pending; see "Migrations".
 
 Health:
 
 - `GET /livez`: the process answers, with no I/O, and reports the build
-  (`{"version":"<sha>"}`, `dev` in a local build). The container's
-  `HEALTHCHECK` runs `api healthcheck`, which asks it on
-  `127.0.0.1:<HTTP_ADDR port>` with a 2 s timeout.
-- `GET /healthz`: 200 when the database answers a ping within 2 s, else
-  `503 unavailable`. For outside monitoring, never for the container's
-  healthcheck: a database blip must not restart the API.
+  (`{"version":"<sha>"}`, `dev` in a local build).
+- `GET /v1/version`: the running version, `{"version":"<sha>"}`: the
+  `service.version` in `OTEL_RESOURCE_ATTRIBUTES` when the environment sets
+  one, else the build value, else `dev`. Public, on the per-IP budget.
+- `GET /healthz`: the process answers, with no I/O and no database; an
+  empty 200. The container's `HEALTHCHECK` runs `api healthcheck`, which
+  asks it on `127.0.0.1:<the port the API listens on>` with a 2 s
+  timeout. Also for outside monitoring.
+- `GET /readyz`: 200 when the database answers a ping within 2 s and the
+  API is not shutting down, else `503 unavailable`. Never for the
+  container's healthcheck: a database blip must not restart the API.
 
 Hosted values per environment are set in the deployment platform, never
 in the repository.
 
 ## Migrations
 
-Numbered `.sql` files in `internal/platform/db/migrations`, applied at
-startup under an advisory lock, forward-only. Every migration
+Numbered `.sql` files in `internal/platform/db/migrations`, applied under
+an advisory lock, forward-only. By default the server applies them as it
+starts. A platform with a release step runs `api migrate` instead, which
+applies them and exits, reading only `DATABASE_URL`; there the server gets
+`MIGRATE_ON_BOOT=false`, and refuses to start while a migration is still
+pending, rather than serve on a schema that is behind. A schema newer than
+the build, as after a revert, is not an error. Every migration
 must keep the previous release working (expand/contract): add tables,
 nullable columns and indexes; drop or rename a column, or tighten a
 constraint, only in a later release that no running release still reads.
@@ -142,14 +169,15 @@ decided when that need arises. A migration must finish within about 50
 seconds: the image's healthcheck (20 s start period, then three 10 s
 retries) gets a starting task replaced after that, rolling the migration
 back and looping the rollout; a longer one needs a raised start period or
-a separate path. The API needs a direct connection to Postgres, not a
-transaction-mode pooler.
+a separate path. That limit is of migrating at startup: `api migrate` runs
+before the new version starts, under the release step's own deadline. The
+API needs a direct connection to Postgres, not a transaction-mode pooler.
 
 ## Container image
 
 `backend/Dockerfile` builds `api` (the entrypoint) and `admin` into a
 distroless, non-root image; `VERSION` sets what `/livez`
-reports. From the repository root:
+and `/v1/version` report. From the repository root:
 
 ```bash
 docker build --build-arg VERSION=$(git rev-parse HEAD) -t telinhasegura-api backend

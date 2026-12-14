@@ -1,0 +1,14 @@
+# The dependencies of the API while the observability check runs its image:
+# only the database. The check joins this service to its own network under
+# the service name, so the API reaches it as "postgres".
+services:
+  postgres:
+    image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    environment:
+      # Throwaway database, reachable only inside the check's network.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 30

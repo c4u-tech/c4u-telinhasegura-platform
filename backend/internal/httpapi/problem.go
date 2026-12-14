@@ -11,6 +11,7 @@ import (
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/family"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/identity"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/parental"
+	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/platform/errclass"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/privacy"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/screentime"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/session"
@@ -334,7 +335,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, session.ErrNotFound):
 		writeProblem(w, newProblem(http.StatusNotFound, "not_found"))
 	default:
-		s.Log.Error("request failed", "err", err)
+		s.Log.ErrorContext(requestContext(w), "request failed", "error_class", errclass.Of(err))
 		writeProblem(w, newProblem(http.StatusInternalServerError, "internal"))
 	}
 }

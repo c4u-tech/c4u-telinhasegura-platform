@@ -1,4 +1,5 @@
 # Not inputs of the web image; scripts/image-digest.sh reads this list too.
+build
 android
 ios
 test

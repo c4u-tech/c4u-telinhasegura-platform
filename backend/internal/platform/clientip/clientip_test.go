@@ -29,8 +29,8 @@ func TestParseList(t *testing.T) {
 		t.Fatalf("blank: %v %v, want nil nil", got, err)
 	}
 	for _, bad := range []string{"proxy.local", "10.0.0.0/33", "10.0.0.1:80", "::ffff:10.0.0.0/104"} {
-		if _, err := clientip.ParseList("10.0.0.0/8," + bad); err == nil || !strings.Contains(err.Error(), `"`+bad+`"`) {
-			t.Errorf("%s: %v, want an error naming it", bad, err)
+		if _, err := clientip.ParseList("10.0.0.0/8," + bad); err == nil || strings.Contains(err.Error(), bad) {
+			t.Errorf("%s: %v, want an error that does not echo it", bad, err)
 		}
 	}
 }

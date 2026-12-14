@@ -4,7 +4,7 @@
 package clientip
 
 import (
-	"fmt"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -13,7 +13,8 @@ import (
 )
 
 // ParseList reads a comma-separated list of CIDRs or bare addresses. A bare
-// address is its own /32 or /128; blanks are skipped.
+// address is its own /32 or /128; blanks are skipped. An error does not
+// quote the entry: the startup error that carries it is logged.
 func ParseList(v string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for _, s := range strings.Split(v, ",") {
@@ -24,14 +25,14 @@ func ParseList(v string) ([]netip.Prefix, error) {
 			// Addresses are unmapped before they are compared, so a mapped
 			// prefix could never match.
 			if p.Addr().Is4In6() {
-				return nil, fmt.Errorf("%q is an IPv4-mapped prefix; write it as IPv4", s)
+				return nil, errors.New("an entry is an IPv4-mapped prefix; write it as IPv4")
 			}
 			out = append(out, p.Masked())
 			continue
 		}
 		a, err := netip.ParseAddr(s)
 		if err != nil {
-			return nil, fmt.Errorf("%q is neither a CIDR nor an address", s)
+			return nil, errors.New("an entry is neither a CIDR nor an address")
 		}
 		a = a.Unmap()
 		out = append(out, netip.PrefixFrom(a, a.BitLen()))

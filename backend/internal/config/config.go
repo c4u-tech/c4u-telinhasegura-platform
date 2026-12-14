@@ -9,6 +9,7 @@ import (
 	"math"
 	netmail "net/mail"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +46,7 @@ type Config struct {
 	SweepInterval                     time.Duration  // how often the sweep runs
 	PackMaxDuration                   time.Duration  // the longest total of a pack's videos
 	PackRowSize                       int            // packs in a child's row
+	MigrateOnBoot                     bool           // the server applies pending migrations as it starts
 	StaffMFARequired                  bool           // admin and moderator routes need an elevation
 	StaffMFAKey                       []byte         // seals TOTP secrets; nil: the MFA routes answer 503
 	TrustedProxies                    []netip.Prefix // peers whose X-Forwarded-For is believed
@@ -62,6 +64,12 @@ type Config struct {
 	MailFrom         string         // a mailbox, e.g. "Telinha Segura <nao-responda@mail.example>"
 	MailAllowed      mail.Allowlist // empty: everyone (staging confines it)
 	MailPollInterval time.Duration  // how often the worker drains the outbox
+
+	// The shutdown: readiness goes off first, the process keeps serving for at
+	// least ShutdownDelaySeconds so traffic stops arriving, and waits for the
+	// requests in flight up to DrainSeconds in all.
+	DrainSeconds         int
+	ShutdownDelaySeconds int
 
 	// Sign Apple client secrets; required with APPLE_CLIENT_IDS.
 	AppleTeamID string
@@ -85,6 +93,46 @@ func Load(getenv func(string) string) (Config, error) {
 	})
 }
 
+// ListenAddr is where the API listens: HTTP_ADDR when set; otherwise every
+// interface at PORT, the name a platform gives the port it routes to;
+// otherwise :8080. The healthcheck command reads it too, to probe the same
+// port.
+func ListenAddr(getenv func(string) string) (string, error) {
+	if addr := getenv("HTTP_ADDR"); addr != "" {
+		return addr, nil
+	}
+	port := getenv("PORT")
+	if port == "" {
+		return ":8080", nil
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+		return "", fmt.Errorf("config: PORT: %q is not a port number", port)
+	}
+	return ":" + port, nil
+}
+
+// trustedProxies reads the peers whose X-Forwarded-For is believed, from
+// TRUSTED_PROXIES or from TRUSTED_PROXY, the name a platform gives it. Set to
+// different lists, one of the two is a leftover: it refuses rather than
+// guess which peers to trust.
+func trustedProxies(getenv func(string) string) ([]netip.Prefix, error) {
+	plural, err := clientip.ParseList(getenv("TRUSTED_PROXIES"))
+	if err != nil {
+		return nil, fmt.Errorf("config: TRUSTED_PROXIES: %w", err)
+	}
+	singular, err := clientip.ParseList(getenv("TRUSTED_PROXY"))
+	if err != nil {
+		return nil, fmt.Errorf("config: TRUSTED_PROXY: %w", err)
+	}
+	switch {
+	case singular == nil:
+		return plural, nil
+	case plural == nil || slices.Equal(plural, singular):
+		return singular, nil
+	}
+	return nil, errors.New("config: TRUSTED_PROXY and TRUSTED_PROXIES list different peers; set one of them")
+}
+
 // LoadLookup reads the settings through lookup, as os.LookupEnv answers:
 // a setting may be present but empty, which LEGAL_GRACE_UNTIL and
 // TERMS_GRACE_UNTIL tell apart from an unset one.
@@ -93,8 +141,12 @@ func LoadLookup(lookup func(string) (string, bool)) (Config, error) {
 		v, _ := lookup(k)
 		return v
 	}
+	addr, err := ListenAddr(getenv)
+	if err != nil {
+		return Config{}, err
+	}
 	c := Config{
-		Addr:           orDefault(getenv("HTTP_ADDR"), ":8080"),
+		Addr:           addr,
 		DatabaseURL:    getenv("DATABASE_URL"),
 		AppBaseURL:     strings.TrimRight(getenv("APP_BASE_URL"), "/"),
 		MailDir:        orDefault(getenv("MAIL_DIR"), "tmp/mail"),
@@ -114,7 +166,6 @@ func LoadLookup(lookup func(string) (string, bool)) (Config, error) {
 	if len(c.AppleClientIDs) > 0 && c.AndroidPackage == "" {
 		return Config{}, errors.New("config: APP_ANDROID_PACKAGE is required when APPLE_CLIENT_IDS is set")
 	}
-	var err error
 	if len(c.AppleClientIDs) > 0 {
 		c.AppleTeamID = strings.TrimSpace(getenv("APPLE_TEAM_ID"))
 		c.AppleKeyID = strings.TrimSpace(getenv("APPLE_KEY_ID"))
@@ -135,8 +186,8 @@ func LoadLookup(lookup func(string) (string, bool)) (Config, error) {
 	if c.TermsGraceUntil, err = graceSetting(lookup, "TERMS_GRACE_UNTIL", termsGraceDefault); err != nil {
 		return Config{}, err
 	}
-	if c.TrustedProxies, err = clientip.ParseList(getenv("TRUSTED_PROXIES")); err != nil {
-		return Config{}, fmt.Errorf("config: TRUSTED_PROXIES: %w", err)
+	if c.TrustedProxies, err = trustedProxies(getenv); err != nil {
+		return Config{}, err
 	}
 	if c.YouTubeSearchDailyLimit, err = intSetting(getenv, "YOUTUBE_SEARCH_DAILY_LIMIT", 95, 1, math.MaxInt32); err != nil {
 		return Config{}, err
@@ -196,6 +247,10 @@ func LoadLookup(lookup func(string) (string, bool)) (Config, error) {
 	if c.PackRowSize, err = intSetting(getenv, "PACK_ROW_SIZE", 6, 1, 12); err != nil {
 		return Config{}, err
 	}
+	// Off only when spelled "false": a deploy that never heard of the setting
+	// keeps migrating at boot. A platform that runs "api migrate" as a release
+	// command, before the new version starts, turns it off.
+	c.MigrateOnBoot = getenv("MIGRATE_ON_BOOT") != "false"
 	// The switch is off only when spelled "false", so a typo keeps admin
 	// power behind the second factor. On without a
 	// key would lock every admin out, so boot refuses it.
@@ -214,6 +269,14 @@ func LoadLookup(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if c.MailPollInterval < time.Second || c.MailPollInterval > time.Minute {
 		return Config{}, fmt.Errorf("config: MAIL_POLL_INTERVAL must be from 1s to 1m, got %s", c.MailPollInterval)
+	}
+	c.DrainSeconds, err = intSetting(getenv, "DRAIN_SECONDS", 30, 0, 600)
+	if err != nil {
+		return Config{}, err
+	}
+	c.ShutdownDelaySeconds, err = intSetting(getenv, "SHUTDOWN_DELAY_SECONDS", 5, 0, 600)
+	if err != nil {
+		return Config{}, err
 	}
 	if c.SMTPHost = strings.TrimSpace(getenv("SMTP_HOST")); c.SMTPHost != "" {
 		if err := c.loadSMTP(getenv); err != nil {
@@ -239,7 +302,7 @@ func (c *Config) loadSMTP(getenv func(string) string) error {
 		}
 	}
 	if _, err := netmail.ParseAddress(c.MailFrom); err != nil {
-		return fmt.Errorf("config: MAIL_FROM must be a mailbox such as \"Telinha Segura <nao-responda@mail.example.com>\", got %q", c.MailFrom)
+		return fmt.Errorf("config: MAIL_FROM must be a mailbox such as \"Telinha Segura <nao-responda@mail.example.com>\"")
 	}
 	return nil
 }
