@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.0](https://github.com/c4u-tech/c4u-telinhasegura-platform/compare/app-v0.7.1...app-v0.8.0) (2026-12-14)
+
+
+### Features
+
+* **app,site:** log JSON access lines and answer health probes ([#193](https://github.com/c4u-tech/c4u-telinhasegura-platform/issues/193)) ([1ede781](https://github.com/c4u-tech/c4u-telinhasegura-platform/commit/1ede78172c6426f6aa51bc78cfa4b336910e5325))
+* **app:** point staging at its new address ([#181](https://github.com/c4u-tech/c4u-telinhasegura-platform/issues/181)) ([2c1be4d](https://github.com/c4u-tech/c4u-telinhasegura-platform/commit/2c1be4d7546ab91886175ab57c3f34e3618c6172))
+
 ## [0.7.1](https://github.com/c4u-tech/c4u-telinhasegura-platform/compare/app-v0.7.0...app-v0.7.1) (2026-11-27)
 
 
