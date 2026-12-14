@@ -255,3 +255,52 @@ func TestStagingMarksTheCommitProven(t *testing.T) {
 		t.Errorf("stg-proven GH_TOKEN = %v, want the job's own token", Dig(steps[0], "env", "GH_TOKEN"))
 	}
 }
+
+const promotionCommit = "a0fe9a5e7187def8c303c57d4d68f4622738f1d9" // v2.1.0
+
+// A push to prd asks the platform to promote each service, after the whole
+// gate. The request names the service and nothing else: which image is
+// promoted, and whether the request is accepted, is the state repository's
+// decision. One variable turns the three requests on. The existing deploy
+// keeps running on the same push.
+func TestAPushToPrdAsksForThePromotionOfEachService(t *testing.T) {
+	ci := mustYAML(t, ".github/workflows/ci.yml")
+	wantIf := "${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'prd' && vars.PLATFORM_PROMOTE_PRD == 'true' }}"
+	wantUses := "c4u-tech/c4u-workflows-lib/.github/workflows/request-promotion.yml@" + promotionCommit
+	for comp := range platformComponents {
+		name := "promote-" + comp
+		job := Dig(ci, "jobs", name)
+		if job == nil {
+			t.Errorf("ci.yml has no %s job", name)
+			continue
+		}
+		if got := strs(t, Dig(job, "needs")); !reflect.DeepEqual(got, []string{"ci-ok"}) {
+			t.Errorf("%s needs %v, want [ci-ok]", name, got)
+		}
+		if got := Dig(job, "if"); got != wantIf {
+			t.Errorf("%s if = %v, want %s", name, got, wantIf)
+		}
+		if got := Dig(job, "permissions"); !reflect.DeepEqual(got, map[string]any{"contents": "read", "id-token": "write"}) {
+			t.Errorf("%s permissions %v, want contents read and id-token write", name, got)
+		}
+		if got := Dig(job, "uses"); got != wantUses {
+			t.Errorf("%s uses %v, want %s", name, got, wantUses)
+		}
+		// The whole set: no image, digest or environment can ride along.
+		wantWith := map[string]any{
+			"service":                      "telinhasegura-" + comp,
+			"state_repository":             "${{ vars.DEPLOY_STATE_REPOSITORY }}",
+			"deploy_request_app_client_id": "${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}",
+		}
+		if got := Dig(job, "with"); !reflect.DeepEqual(got, wantWith) {
+			t.Errorf("%s with = %v, want %v", name, got, wantWith)
+		}
+		if got := Dig(job, "secrets"); !reflect.DeepEqual(got, map[string]any{"deploy_request_app_private_key": "${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}"}) {
+			t.Errorf("%s secrets = %v, want only the deploy request key, by name", name, got)
+		}
+	}
+	deployIf, _ := Dig(ci, "jobs", "deploy", "if").(string)
+	if !strings.Contains(deployIf, "github.ref_name == 'prd'") {
+		t.Errorf("deploy if = %q, want it to still run on prd", deployIf)
+	}
+}
