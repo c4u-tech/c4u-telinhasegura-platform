@@ -98,6 +98,12 @@ func TestEveryPlatformImageIsCheckedForObservability(t *testing.T) {
 		if got := strs(t, Dig(job, "needs")); !reflect.DeepEqual(got, []string{build}) {
 			t.Errorf("%s needs %v, want [%s]", name, got, build)
 		}
+		// The build job sits behind jobs a push skips, and a skipped job
+		// anywhere up the chain skips a dependent that has no condition.
+		wantIf := "${{ !cancelled() && needs." + build + ".result == 'success' }}"
+		if got := Dig(job, "if"); got != wantIf {
+			t.Errorf("%s if = %v, want %s", name, got, wantIf)
+		}
 		if got := Dig(job, "permissions"); !reflect.DeepEqual(got, map[string]any{"contents": "read", "packages": "read", "id-token": "write"}) {
 			t.Errorf("%s permissions %v, want contents read, packages read and id-token write", name, got)
 		}
