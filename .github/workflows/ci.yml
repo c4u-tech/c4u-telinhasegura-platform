@@ -279,7 +279,9 @@ jobs:
     permissions:
       contents: read
       packages: write
-      # The called workflow reads its own commit to fetch its scripts.
+      # The called workflow learns its own commit from the job's identity token,
+      # to fetch its scripts, and signs the provenance of the images it builds
+      # with the same token.
       id-token: write
       # The reuse of an image rests on the provenance it signs.
       attestations: write
@@ -304,7 +306,9 @@ jobs:
     permissions:
       contents: read
       packages: write
-      # The called workflow reads its own commit to fetch its scripts.
+      # The called workflow learns its own commit from the job's identity token,
+      # to fetch its scripts, and signs the provenance of the images it builds
+      # with the same token.
       id-token: write
       # The reuse of an image rests on the provenance it signs.
       attestations: write
@@ -329,7 +333,9 @@ jobs:
     permissions:
       contents: read
       packages: write
-      # The called workflow reads its own commit to fetch its scripts.
+      # The called workflow learns its own commit from the job's identity token,
+      # to fetch its scripts, and signs the provenance of the images it builds
+      # with the same token.
       id-token: write
       # The reuse of an image rests on the provenance it signs.
       attestations: write
@@ -356,6 +362,8 @@ jobs:
     permissions:
       contents: read
       packages: read
+      # The called workflow learns its own commit from the job's identity
+      # token, to fetch its script.
       id-token: write
     # v2.0.0
     uses: c4u-tech/c4u-workflows-lib/.github/workflows/check-observability.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
@@ -376,6 +384,8 @@ jobs:
     permissions:
       contents: read
       packages: read
+      # The called workflow learns its own commit from the job's identity
+      # token, to fetch its script.
       id-token: write
     # v2.0.0
     uses: c4u-tech/c4u-workflows-lib/.github/workflows/check-observability.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
@@ -384,12 +394,18 @@ jobs:
       service: telinhasegura-web
       profile: static
       request_path: /
+      # The web image refuses to start without an API origin; synthetic values.
+      env: |
+        API_BASE_URL=https://api.test
+        GOOGLE_CLIENT_ID=g1
 
   observability-site:
     needs: [platform-site]
     permissions:
       contents: read
       packages: read
+      # The called workflow learns its own commit from the job's identity
+      # token, to fetch its script.
       id-token: write
     # v2.0.0
     uses: c4u-tech/c4u-workflows-lib/.github/workflows/check-observability.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
