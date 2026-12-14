@@ -270,10 +270,12 @@ func LoadLookup(lookup func(string) (string, bool)) (Config, error) {
 	if c.MailPollInterval < time.Second || c.MailPollInterval > time.Minute {
 		return Config{}, fmt.Errorf("config: MAIL_POLL_INTERVAL must be from 1s to 1m, got %s", c.MailPollInterval)
 	}
-	if c.DrainSeconds, err = intSetting(getenv, "DRAIN_SECONDS", 30, 0, 600); err != nil {
+	c.DrainSeconds, err = intSetting(getenv, "DRAIN_SECONDS", 30, 0, 600)
+	if err != nil {
 		return Config{}, err
 	}
-	if c.ShutdownDelaySeconds, err = intSetting(getenv, "SHUTDOWN_DELAY_SECONDS", 5, 0, 600); err != nil {
+	c.ShutdownDelaySeconds, err = intSetting(getenv, "SHUTDOWN_DELAY_SECONDS", 5, 0, 600)
+	if err != nil {
 		return Config{}, err
 	}
 	if c.SMTPHost = strings.TrimSpace(getenv("SMTP_HOST")); c.SMTPHost != "" {

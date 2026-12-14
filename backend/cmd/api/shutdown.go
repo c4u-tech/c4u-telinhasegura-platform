@@ -37,6 +37,7 @@ type shutdownSteps struct {
 	NotReady func() // makes /readyz answer 503
 	Inflight *inflight
 	HTTP     *http.Server
+	Shutdown func(context.Context) error // the HTTP server's own, a step apart so a test can see it end
 	MailDone <-chan struct{}
 	Flush    func(context.Context) error
 	Log      *slog.Logger
@@ -54,7 +55,7 @@ func (s shutdownSteps) run(t shutdownTimes) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), t.HTTP)
 	defer cancel()
-	httpErr := s.HTTP.Shutdown(ctx)
+	httpErr := s.Shutdown(ctx)
 	if httpErr != nil {
 		s.HTTP.Close() // what is still running is cut off
 	}
@@ -119,5 +120,15 @@ func (f *flushOnce) rest(log *slog.Logger, grace time.Duration) {
 	}
 	if err := boundedFlush(f.call, grace); err != nil {
 		log.Warn("telemetry flush failed", "error_class", errclass.Of(err))
+	}
+}
+
+// shutdownOnSignal runs the sequence once ctx is done and sends its result to
+// out, unless listenFailed closed first: serve is returning by then.
+func shutdownOnSignal(ctx context.Context, listenFailed <-chan struct{}, run func() error, out chan<- error) {
+	select {
+	case <-ctx.Done():
+		out <- run()
+	case <-listenFailed:
 	}
 }

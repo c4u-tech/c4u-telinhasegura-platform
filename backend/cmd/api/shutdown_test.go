@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -72,12 +73,17 @@ func newRig(t *testing.T, h http.HandlerFunc, flush func(context.Context) error)
 	go hs.Serve(ln)
 	t.Cleanup(func() { hs.Close() })
 	rec := &steps{}
-	hs.RegisterOnShutdown(func() { rec.add("http-shutdown") })
 	r := &rig{hs: hs, url: "http://" + ln.Addr().String(), mailDone: make(chan struct{}), steps: rec}
 	r.seq = shutdownSteps{
 		NotReady: func() { r.steps.add("not-ready") },
 		Inflight: count,
 		HTTP:     hs,
+		Shutdown: func(ctx context.Context) error {
+			r.steps.add("http-begin")
+			err := hs.Shutdown(ctx)
+			r.steps.add("http-shutdown")
+			return err
+		},
 		MailDone: r.mailDone,
 		Flush: func(ctx context.Context) error {
 			r.steps.add("flush")
@@ -116,7 +122,7 @@ func TestReadyzTurnsUnavailableBeforeTheServerCloses(t *testing.T) {
 	}
 	want := []string{
 		"not-ready", "probe-503 Service Unavailable", "log: shutdown: readiness off",
-		"http-shutdown", "log: mail: worker stopped", "flush",
+		"http-begin", "http-shutdown", "log: mail: worker stopped", "flush",
 	}
 	if got := r.steps.list(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("steps = %q, want %q", got, want)
@@ -140,9 +146,11 @@ func TestAnIdleProcessDoesNotWaitOutTheDrain(t *testing.T) {
 
 func TestTheWaitEndsBeforeTheHTTPShutdownStarts(t *testing.T) {
 	started := make(chan struct{})
-	r := newRig(t, func(w http.ResponseWriter, _ *http.Request) {
+	var r *rig
+	r = newRig(t, func(w http.ResponseWriter, _ *http.Request) {
 		close(started)
 		time.Sleep(200 * time.Millisecond) // outlives the delay
+		r.steps.add("handler-done")
 		w.WriteHeader(http.StatusNoContent)
 	}, nil)
 	close(r.mailDone)
@@ -157,18 +165,21 @@ func TestTheWaitEndsBeforeTheHTTPShutdownStarts(t *testing.T) {
 		status <- res.StatusCode
 	}()
 	<-started
-	tm := times(5*time.Second, 10*time.Millisecond)
-	tm.HTTP = time.Millisecond // Shutdown has no time to wait: the drain must already be over
-	if err := r.seq.run(tm); err != nil {
-		t.Fatalf("the request was still running when Shutdown began: %v", err)
+	if err := r.seq.run(times(5*time.Second, 10*time.Millisecond)); err != nil {
+		t.Fatal(err)
 	}
 	if got := <-status; got != http.StatusNoContent {
 		t.Fatalf("the request ended with %d, want 204", got)
 	}
+	got := r.steps.list()
+	done, begin := slices.Index(got, "handler-done"), slices.Index(got, "http-begin")
+	if done < 0 || begin < 0 || done > begin {
+		t.Fatalf("steps = %q, want the handler done before the HTTP shutdown begins", got)
+	}
 }
 
 // The shutdown flushes once, and main flushes only when the shutdown never ran.
-func TestAHangingFlushCostsOneBoundAndAFailingOneIsLoggedOnce(t *testing.T) {
+func TestAHangingFlushCostsOneBoundAndRunsOnce(t *testing.T) {
 	block := make(chan struct{})
 	t.Cleanup(func() { close(block) })
 	r := newRig(t, func(http.ResponseWriter, *http.Request) {}, func(context.Context) error {
@@ -179,14 +190,14 @@ func TestAHangingFlushCostsOneBoundAndAFailingOneIsLoggedOnce(t *testing.T) {
 	f := &flushOnce{flush: r.seq.Flush}
 	r.seq.Flush = f.call
 	tm := times(time.Second, 0)
-	tm.Flush = 150 * time.Millisecond
+	tm.Flush = 300 * time.Millisecond
 	start := time.Now()
 	if err := r.seq.run(tm); err != nil {
 		t.Fatal(err)
 	}
 	f.rest(slog.New(recorder{r.steps}), tm.Flush)
-	if d := time.Since(start); d > 280*time.Millisecond {
-		t.Fatalf("a hanging flush cost %s, want about one bound of 150ms", d)
+	if d := time.Since(start); d > 550*time.Millisecond {
+		t.Fatalf("a hanging flush cost %s, want about one bound of 300ms", d)
 	}
 	flushes := 0
 	for _, s := range r.steps.list() {

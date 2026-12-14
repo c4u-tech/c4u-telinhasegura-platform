@@ -377,7 +377,7 @@ func serve(log *slog.Logger, flush func(context.Context) error) error {
 	count := &inflight{}
 	hs := &http.Server{Addr: cfg.Addr, Handler: count.wrap(srv.Handler()), ReadHeaderTimeout: 10 * time.Second}
 	seq := shutdownSteps{
-		NotReady: srv.BeginShutdown, Inflight: count, HTTP: hs,
+		NotReady: srv.BeginShutdown, Inflight: count, HTTP: hs, Shutdown: hs.Shutdown,
 		MailDone: mailDone, Flush: flush, Log: log,
 	}
 	times := shutdownTimes{
@@ -389,13 +389,7 @@ func serve(log *slog.Logger, flush func(context.Context) error) error {
 	}
 	drained := make(chan error, 1)
 	listenFailed := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			drained <- seq.run(times)
-		case <-listenFailed: // serve is returning: no sequence to run
-		}
-	}()
+	go shutdownOnSignal(ctx, listenFailed, func() error { return seq.run(times) }, drained)
 	log.Info("api listening", "addr", cfg.Addr)
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		close(listenFailed)
