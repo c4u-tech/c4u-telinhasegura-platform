@@ -23,6 +23,7 @@ func TestStagingGoesThroughThePlatformPipeline(t *testing.T) {
 	if Dig(ci, "jobs", "platform") != nil {
 		t.Error("ci.yml still has the matrix platform job, want one platform-<service> job each")
 	}
+	buildPin := regexp.MustCompile(fmt.Sprintf(platformLib, "build-image"))
 	for comp, ctx := range platformComponents {
 		name := "platform-" + comp
 		job := Dig(ci, "jobs", name)
@@ -47,7 +48,7 @@ func TestStagingGoesThroughThePlatformPipeline(t *testing.T) {
 			t.Errorf("%s permissions %v, want contents read, packages write, id-token write and attestations write", name, got)
 		}
 		uses, _ := Dig(job, "uses").(string)
-		if !regexp.MustCompile(fmt.Sprintf(platformLib, "build-image")).MatchString(uses) {
+		if !buildPin.MatchString(uses) {
 			t.Errorf("%s uses %q, want the build workflow pinned by commit SHA", name, uses)
 		}
 		for k, want := range map[string]string{
@@ -127,6 +128,8 @@ func TestEveryPlatformImageIsCheckedForObservability(t *testing.T) {
 				t.Errorf("%s profile = %v, want the default service profile", name, got)
 			}
 			env, _ := Dig(job, "with", "env").(string)
+			// SHUTDOWN_DELAY_SECONDS is read by the backend from the shutdown
+			// change onward: not dead, do not delete it.
 			for _, line := range []string{"DATABASE_URL=", "APP_BASE_URL=", "STAFF_MFA_REQUIRED=false", "SHUTDOWN_DELAY_SECONDS=0"} {
 				if !strings.Contains(env, line) {
 					t.Errorf("%s env lacks %s", name, line)
@@ -139,6 +142,13 @@ func TestEveryPlatformImageIsCheckedForObservability(t *testing.T) {
 		}
 		if got := Dig(job, "with", "profile"); got != "static" {
 			t.Errorf("%s profile = %v, want static", name, got)
+		}
+		// The web image refuses to start without an API origin (render-config.sh),
+		// so the check gives it the values the repository's static smoke test uses;
+		// the site image needs none.
+		wantEnv := map[string]any{"web": "API_BASE_URL=https://api.test\nGOOGLE_CLIENT_ID=g1\n", "site": nil}[comp]
+		if got := Dig(job, "with", "env"); got != wantEnv {
+			t.Errorf("%s env = %q, want %q", name, got, wantEnv)
 		}
 		if got := Dig(job, "with", "request_path"); got != "/" {
 			t.Errorf("%s request_path = %v, want /", name, got)

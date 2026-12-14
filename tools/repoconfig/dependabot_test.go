@@ -37,8 +37,13 @@ func TestDependabotCoversActionsAndEveryImage(t *testing.T) {
 	if want := []string{"/app", "/backend", "/deploy/backup", "/site"}; !slices.Equal(docker, want) {
 		t.Errorf("docker directories = %v, want %v: one per Dockerfile", docker, want)
 	}
-	if len(dirs) != 2 {
-		t.Errorf("ecosystems = %v, want only github-actions and docker", dirs)
+	// The Postgres the observability check starts is a compose file's image,
+	// which the docker ecosystem does not read.
+	if got := dirs["docker-compose"]; !slices.Equal(got, []string{"/deploy/check"}) {
+		t.Errorf("docker-compose directories = %v, want [/deploy/check]", got)
+	}
+	if len(dirs) != 3 {
+		t.Errorf("ecosystems = %v, want only github-actions, docker and docker-compose", dirs)
 	}
 }
 
