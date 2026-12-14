@@ -200,3 +200,58 @@ func TestEveryCalledWorkflowIsPinnedBySHA(t *testing.T) {
 		}
 	}
 }
+
+// The commit a push to stg carries is marked proven only after every image
+// was built, published and checked for observability: the prd rule requires
+// that status, so a commit staging never ran cannot reach prd. The job has no
+// always(): any service that fails leaves the commit unmarked. It writes the
+// status and nothing else.
+func TestStagingMarksTheCommitProven(t *testing.T) {
+	ci := mustYAML(t, ".github/workflows/ci.yml")
+	job := Dig(ci, "jobs", "stg-proven")
+	if job == nil {
+		t.Fatal("ci.yml has no stg-proven job")
+	}
+	want := []string{"platform-api", "platform-web", "platform-site", "observability-api", "observability-web", "observability-site"}
+	if got := strs(t, Dig(job, "needs")); !reflect.DeepEqual(got, want) {
+		t.Errorf("stg-proven needs %v, want %v", got, want)
+	}
+	cond, _ := Dig(job, "if").(string)
+	if strings.Contains(cond, "always()") {
+		t.Errorf("stg-proven if = %q, want no always(): a failed service must leave the commit unmarked", cond)
+	}
+	// Every job it needs sits behind jobs a push skips, so the condition names
+	// each result instead of relying on the implicit success().
+	for _, need := range want {
+		if piece := "needs." + need + ".result == 'success'"; !strings.Contains(cond, piece) {
+			t.Errorf("stg-proven if = %q, want it to require %s", cond, piece)
+		}
+	}
+	for _, piece := range []string{"!cancelled()", "github.event_name == 'push'", "github.ref_name == 'stg'"} {
+		if !strings.Contains(cond, piece) {
+			t.Errorf("stg-proven if = %q, want it to hold %s", cond, piece)
+		}
+	}
+	if strings.Contains(cond, "||") {
+		t.Errorf("stg-proven if = %q, want every condition joined by &&", cond)
+	}
+	if got := Dig(job, "permissions"); !reflect.DeepEqual(got, map[string]any{"statuses": "write"}) {
+		t.Errorf("stg-proven permissions = %v, want only statuses: write", got)
+	}
+	if Dig(job, "uses") != nil {
+		t.Error("stg-proven calls a workflow, want its own single step")
+	}
+	steps, _ := Dig(job, "steps").([]any)
+	if len(steps) != 1 {
+		t.Fatalf("stg-proven has %d steps, want 1", len(steps))
+	}
+	run, _ := Dig(steps[0], "run").(string)
+	for _, piece := range []string{"statuses/$GITHUB_SHA", "state=success", "context=stg-proven"} {
+		if !strings.Contains(run, piece) {
+			t.Errorf("stg-proven step does not carry %q:\n%s", piece, run)
+		}
+	}
+	if Dig(steps[0], "env", "GH_TOKEN") != "${{ github.token }}" {
+		t.Errorf("stg-proven GH_TOKEN = %v, want the job's own token", Dig(steps[0], "env", "GH_TOKEN"))
+	}
+}
