@@ -25,8 +25,8 @@ func resolveVersion(build string, lookup func(string) (string, bool)) string {
 	return "dev"
 }
 
-// version reports the running version, as /livez does, on a public route
-// that shares the per-IP budget.
+// version reports the running version, on a public route that shares the
+// per-IP budget.
 func (s *Server) version(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"version": resolveVersion(s.Version, os.LookupEnv)})
 }
