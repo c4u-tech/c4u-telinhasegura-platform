@@ -264,42 +264,137 @@ jobs:
 
   # Staging runs on a platform that builds, checks and publishes each image
   # itself, through its reusable workflow, and then deploys it and reports
-  # the result. A push to stg calls it once per service, after the whole gate.
+  # the result. A push to stg calls it once per service, after the whole gate;
+  # one job each, because the observability check below needs each digest and
+  # a matrix job returns only one.
   # It publishes under its own tag: the bare commit SHA is the tag the images
   # job publishes and the production deploy resolves. The deploy is asked for
   # only while PLATFORM_DEPLOY_STG is "true"; off, the push still builds,
   # checks and publishes. The if has the shape of the deploy job's, for the
-  # same reason.
-  platform:
+  # same reason. With reuse_paths, a commit that leaves the files an image is
+  # made of alone reuses the image already published for them.
+  platform-api:
     needs: [ci-ok]
     if: ${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'stg' }}
-    strategy:
-      # One service failing never cancels the others.
-      fail-fast: false
-      matrix:
-        include:
-          - component: api
-            context: backend
-          - component: web
-            context: app
-          - component: site
-            context: site
     permissions:
       contents: read
       packages: write
       # The called workflow reads its own commit to fetch its scripts.
       id-token: write
-    # v1.0.1
-    uses: c4u-tech/c4u-workflows-lib/.github/workflows/build-image.yml@75a1aa729d4d4bef56abb7d7d973e03a476c4f90
+      # The reuse of an image rests on the provenance it signs.
+      attestations: write
+    # v2.0.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/build-image.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
     with:
-      context: ${{ matrix.context }}
-      image: ghcr.io/c4u-tech/telinhasegura-${{ matrix.component }}
+      context: backend
+      image: ghcr.io/c4u-tech/telinhasegura-api
       tag: stg-${{ github.sha }}
-      build_args: VERSION=${{ github.sha }}
-      service: telinhasegura-${{ matrix.component }}
+      reuse_paths: backend
+      service: telinhasegura-api
       env: stg
       state_repository: ${{ vars.DEPLOY_STATE_REPOSITORY }}
       deploy: ${{ vars.PLATFORM_DEPLOY_STG == 'true' }}
       deploy_request_app_client_id: ${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}
     secrets:
       deploy_request_app_private_key: ${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}
+
+  platform-web:
+    needs: [ci-ok]
+    if: ${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'stg' }}
+    permissions:
+      contents: read
+      packages: write
+      # The called workflow reads its own commit to fetch its scripts.
+      id-token: write
+      # The reuse of an image rests on the provenance it signs.
+      attestations: write
+    # v2.0.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/build-image.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
+    with:
+      context: app
+      image: ghcr.io/c4u-tech/telinhasegura-web
+      tag: stg-${{ github.sha }}
+      reuse_paths: app
+      service: telinhasegura-web
+      env: stg
+      state_repository: ${{ vars.DEPLOY_STATE_REPOSITORY }}
+      deploy: ${{ vars.PLATFORM_DEPLOY_STG == 'true' }}
+      deploy_request_app_client_id: ${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}
+    secrets:
+      deploy_request_app_private_key: ${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}
+
+  platform-site:
+    needs: [ci-ok]
+    if: ${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'stg' }}
+    permissions:
+      contents: read
+      packages: write
+      # The called workflow reads its own commit to fetch its scripts.
+      id-token: write
+      # The reuse of an image rests on the provenance it signs.
+      attestations: write
+    # v2.0.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/build-image.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
+    with:
+      context: site
+      image: ghcr.io/c4u-tech/telinhasegura-site
+      tag: stg-${{ github.sha }}
+      reuse_paths: site
+      service: telinhasegura-site
+      env: stg
+      state_repository: ${{ vars.DEPLOY_STATE_REPOSITORY }}
+      deploy: ${{ vars.PLATFORM_DEPLOY_STG == 'true' }}
+      deploy_request_app_client_id: ${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}
+    secrets:
+      deploy_request_app_private_key: ${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}
+
+  # Each published image is checked against the observability standard, from
+  # the outside, by its digest. Not part of ci-ok, which runs before the build,
+  # and the staging deploy does not wait for it.
+  observability-api:
+    needs: [platform-api]
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    # v2.0.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/check-observability.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
+    with:
+      image: ghcr.io/c4u-tech/telinhasegura-api@${{ needs.platform-api.outputs.digest }}
+      service: telinhasegura-api
+      request_path: /v1/version
+      compose_file: deploy/check/compose.yaml
+      # Synthetic values: the check never sees a real secret.
+      env: |
+        DATABASE_URL=postgres://postgres@postgres:5432/postgres?sslmode=disable
+        APP_BASE_URL=http://localhost:8080
+        STAFF_MFA_REQUIRED=false
+        SHUTDOWN_DELAY_SECONDS=0
+
+  observability-web:
+    needs: [platform-web]
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    # v2.0.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/check-observability.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
+    with:
+      image: ghcr.io/c4u-tech/telinhasegura-web@${{ needs.platform-web.outputs.digest }}
+      service: telinhasegura-web
+      profile: static
+      request_path: /
+
+  observability-site:
+    needs: [platform-site]
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    # v2.0.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/check-observability.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
+    with:
+      image: ghcr.io/c4u-tech/telinhasegura-site@${{ needs.platform-site.outputs.digest }}
+      service: telinhasegura-site
+      profile: static
+      request_path: /
