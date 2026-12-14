@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -21,6 +22,9 @@ import (
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/session"
 	"github.com/c4u-tech/c4u-telinhasegura-platform/backend/internal/staff"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type Server struct {
@@ -57,7 +61,57 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeProblem(w, newProblem(http.StatusNotFound, "not_found"))
 	})
-	return s.cors(mux)
+	// The instrumentation is the outermost layer. Health probes make no span and
+	// no metric: they arrive every few seconds and say nothing about traffic.
+	return otelhttp.NewHandler(withRoute(s.cors(mux)), "http.server",
+		otelhttp.WithFilter(func(r *http.Request) bool { return !isHealth(r) }))
+}
+
+// isHealth reports whether the request is a liveness or readiness probe.
+func isHealth(r *http.Request) bool {
+	switch r.URL.Path {
+	case "/healthz", "/readyz":
+		return true
+	}
+	return false
+}
+
+// route returns the pattern that served the request without its method
+// ("/v1/sessions/{id}"), or "" for the catch-all and for a request with no
+// pattern. Never the raw path: it is unbounded and can carry a caller's data.
+func route(r *http.Request) string {
+	_, path, found := strings.Cut(r.Pattern, " ")
+	if !found {
+		path = r.Pattern
+	}
+	if path == "/" {
+		return ""
+	}
+	return path
+}
+
+// withRoute runs next, then fixes the request's span and metric labels. It
+// wraps the CORS layer, which answers a preflight without calling the mux, so a
+// preflight is scrubbed too. The CORS layer forwards the same request, so the
+// pattern the mux sets stays visible here.
+//
+// The instrumentation records the raw path and query on the span when it
+// starts it. Both are unbounded and can carry a caller's data (an id, a token).
+// The SDK cannot delete an attribute, so the two are overwritten with empty
+// strings; the matched route template goes in as http.route. An unmatched path
+// leaves http.route unset, and its pattern is cleared so the instrumentation
+// does not label the duration metric with the catch-all "/".
+func withRoute(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+		span := trace.SpanFromContext(r.Context())
+		span.SetAttributes(attribute.String("url.path", ""), attribute.String("url.query", ""))
+		if matched := route(r); matched != "" {
+			span.SetAttributes(attribute.String("http.route", matched))
+		} else {
+			r.Pattern = ""
+		}
+	})
 }
 
 // healthTimeout bounds the database ping of /readyz.
