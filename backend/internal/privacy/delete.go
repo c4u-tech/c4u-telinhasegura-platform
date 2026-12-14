@@ -73,7 +73,7 @@ func (s *Service) revokeApple(ctx context.Context, accountID string, apple *Appl
 		return false, err
 	}
 	if s.d.Apple == nil {
-		s.d.Log.Error("privacy: Apple revocation skipped", "class", "unconfigured")
+		s.d.Log.ErrorContext(ctx, "privacy: Apple revocation skipped", "class", "unconfigured")
 		return true, nil
 	}
 	if apple == nil {
@@ -81,7 +81,7 @@ func (s *Service) revokeApple(ctx context.Context, accountID string, apple *Appl
 	}
 	c, err := s.d.IDTokens.Verify(ctx, idtoken.Apple, apple.IdentityToken)
 	if errors.Is(err, idtoken.ErrDisabled) {
-		s.d.Log.Error("privacy: Apple revocation skipped", "class", "unconfigured")
+		s.d.Log.ErrorContext(ctx, "privacy: Apple revocation skipped", "class", "unconfigured")
 		return true, nil
 	}
 	if err != nil || c.Subject != subject {
@@ -94,7 +94,7 @@ func (s *Service) revokeApple(ctx context.Context, accountID string, apple *Appl
 	case errors.Is(err, appleid.ErrInvalidGrant):
 		return false, ErrAppleAuthorizationInvalid
 	default:
-		s.d.Log.Error("privacy: Apple revocation failed", "class", appleid.Class(err))
+		s.d.Log.ErrorContext(ctx, "privacy: Apple revocation failed", "class", appleid.Class(err))
 		return true, nil
 	}
 }
