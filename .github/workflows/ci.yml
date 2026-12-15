@@ -481,10 +481,11 @@ jobs:
   # checked: the prd rule requires this status, so only a commit staging ran
   # reaches prd. Each needed job sits behind jobs a push skips, so every
   # result is named. No always(): one failed service leaves the commit
-  # unmarked.
+  # unmarked. The platform jobs succeed without deploying while the staging
+  # deploy is switched off, so the mark waits for that switch too.
   stg-proven:
     needs: [platform-api, platform-web, platform-site, observability-api, observability-web, observability-site]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_name == 'stg' && needs.platform-api.result == 'success' && needs.platform-web.result == 'success' && needs.platform-site.result == 'success' && needs.observability-api.result == 'success' && needs.observability-web.result == 'success' && needs.observability-site.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_name == 'stg' && vars.PLATFORM_DEPLOY_STG == 'true' && needs.platform-api.result == 'success' && needs.platform-web.result == 'success' && needs.platform-site.result == 'success' && needs.observability-api.result == 'success' && needs.observability-web.result == 'success' && needs.observability-site.result == 'success' }}
     permissions:
       statuses: write
     runs-on: ubuntu-latest
