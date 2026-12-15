@@ -1,8 +1,8 @@
 // Command dco fails when a commit new to the repository lacks a Developer
 // Certificate of Origin sign-off by its own author. "New" means reachable
 // from the PR head and from none of the environment branches, so
-// promotions and back-merges, whose commits were all accepted before, have
-// nothing to check.
+// a promotion, whose commits were all accepted before, has nothing to
+// check.
 package main
 
 import (

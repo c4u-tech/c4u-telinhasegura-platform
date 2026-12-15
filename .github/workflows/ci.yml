@@ -181,7 +181,7 @@ jobs:
 
   # Developer Certificate of Origin: every commit a PR brings that is on
   # none of the environment branches must be signed off by its author.
-  # Promotions and back-merges bring nothing new, so they pass.
+  # A promotion brings nothing new, so it passes.
   dco:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -202,7 +202,7 @@ jobs:
   # pull request, whose release notes they verify.
   fastlane:
     needs: [affected]
-    if: ${{ needs.affected.outputs.ruby == 'true' || startsWith(github.head_ref, 'release-please--branches--prd--components--app') }}
+    if: ${{ needs.affected.outputs.ruby == 'true' || startsWith(github.head_ref, 'release-please--branches--dev--components--app') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -219,7 +219,7 @@ jobs:
       # release notes must be rewritten since the last app release, so the
       # stores never get the previous version's text, or none at all.
       - name: Release notes written for this app version
-        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--branches--prd--components--app')
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--branches--dev--components--app')
         run: |
           last=$(git tag --list 'app-v*' --sort=-v:refname | head -n1)
           [ -n "$last" ] || { echo "no earlier app release tag"; exit 0; }
@@ -354,6 +354,62 @@ jobs:
     secrets:
       deploy_request_app_private_key: ${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}
 
+  # A push to prd asks the platform to promote each service: the request
+  # names the service and this commit, never an image. The state repository
+  # refuses a service whose staging runs another commit, and prepares the
+  # promotion for a person to merge there. Off until the variable holds the
+  # exact word. The deploy job above keeps running on the same push.
+  promote-api:
+    needs: [ci-ok]
+    if: ${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'prd' && vars.PLATFORM_PROMOTE_PRD == 'true' }}
+    permissions:
+      contents: read
+      # The called workflow learns its own commit from the job's identity
+      # token, to fetch its script.
+      id-token: write
+    # v2.1.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/request-promotion.yml@a0fe9a5e7187def8c303c57d4d68f4622738f1d9
+    with:
+      service: telinhasegura-api
+      state_repository: ${{ vars.DEPLOY_STATE_REPOSITORY }}
+      deploy_request_app_client_id: ${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}
+    secrets:
+      deploy_request_app_private_key: ${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}
+
+  promote-web:
+    needs: [ci-ok]
+    if: ${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'prd' && vars.PLATFORM_PROMOTE_PRD == 'true' }}
+    permissions:
+      contents: read
+      # The called workflow learns its own commit from the job's identity
+      # token, to fetch its script.
+      id-token: write
+    # v2.1.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/request-promotion.yml@a0fe9a5e7187def8c303c57d4d68f4622738f1d9
+    with:
+      service: telinhasegura-web
+      state_repository: ${{ vars.DEPLOY_STATE_REPOSITORY }}
+      deploy_request_app_client_id: ${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}
+    secrets:
+      deploy_request_app_private_key: ${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}
+
+  promote-site:
+    needs: [ci-ok]
+    if: ${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'prd' && vars.PLATFORM_PROMOTE_PRD == 'true' }}
+    permissions:
+      contents: read
+      # The called workflow learns its own commit from the job's identity
+      # token, to fetch its script.
+      id-token: write
+    # v2.1.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/request-promotion.yml@a0fe9a5e7187def8c303c57d4d68f4622738f1d9
+    with:
+      service: telinhasegura-site
+      state_repository: ${{ vars.DEPLOY_STATE_REPOSITORY }}
+      deploy_request_app_client_id: ${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}
+    secrets:
+      deploy_request_app_private_key: ${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}
+
   # Each published image is checked against the observability standard, from
   # the outside, by its digest. Not part of ci-ok, which runs before the build,
   # and the staging deploy does not wait for it.
@@ -420,3 +476,25 @@ jobs:
       service: telinhasegura-site
       profile: static
       request_path: /
+
+  # The commit is marked proven once every image was built, published and
+  # checked: the prd rule requires this status, so only a commit staging ran
+  # reaches prd. Each needed job sits behind jobs a push skips, so every
+  # result is named. No always(): one failed service leaves the commit
+  # unmarked.
+  stg-proven:
+    needs: [platform-api, platform-web, platform-site, observability-api, observability-web, observability-site]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_name == 'stg' && needs.platform-api.result == 'success' && needs.platform-web.result == 'success' && needs.platform-site.result == 'success' && needs.observability-api.result == 'success' && needs.observability-web.result == 'success' && needs.observability-site.result == 'success' }}
+    permissions:
+      statuses: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mark the commit as proven in staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state=success -f context=stg-proven \
+            -f description="Built, published and checked in staging" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null

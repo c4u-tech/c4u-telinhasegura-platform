@@ -200,3 +200,107 @@ func TestEveryCalledWorkflowIsPinnedBySHA(t *testing.T) {
 		}
 	}
 }
+
+// The commit a push to stg carries is marked proven only after every image
+// was built, published and checked for observability: the prd rule requires
+// that status, so a commit staging never ran cannot reach prd. The job has no
+// always(): any service that fails leaves the commit unmarked. It writes the
+// status and nothing else.
+func TestStagingMarksTheCommitProven(t *testing.T) {
+	ci := mustYAML(t, ".github/workflows/ci.yml")
+	job := Dig(ci, "jobs", "stg-proven")
+	if job == nil {
+		t.Fatal("ci.yml has no stg-proven job")
+	}
+	want := []string{"platform-api", "platform-web", "platform-site", "observability-api", "observability-web", "observability-site"}
+	if got := strs(t, Dig(job, "needs")); !reflect.DeepEqual(got, want) {
+		t.Errorf("stg-proven needs %v, want %v", got, want)
+	}
+	cond, _ := Dig(job, "if").(string)
+	if strings.Contains(cond, "always()") {
+		t.Errorf("stg-proven if = %q, want no always(): a failed service must leave the commit unmarked", cond)
+	}
+	// Every job it needs sits behind jobs a push skips, so the condition names
+	// each result instead of relying on the implicit success().
+	for _, need := range want {
+		if piece := "needs." + need + ".result == 'success'"; !strings.Contains(cond, piece) {
+			t.Errorf("stg-proven if = %q, want it to require %s", cond, piece)
+		}
+	}
+	for _, piece := range []string{"!cancelled()", "github.event_name == 'push'", "github.ref_name == 'stg'"} {
+		if !strings.Contains(cond, piece) {
+			t.Errorf("stg-proven if = %q, want it to hold %s", cond, piece)
+		}
+	}
+	if strings.Contains(cond, "||") {
+		t.Errorf("stg-proven if = %q, want every condition joined by &&", cond)
+	}
+	if got := Dig(job, "permissions"); !reflect.DeepEqual(got, map[string]any{"statuses": "write"}) {
+		t.Errorf("stg-proven permissions = %v, want only statuses: write", got)
+	}
+	if Dig(job, "uses") != nil {
+		t.Error("stg-proven calls a workflow, want its own single step")
+	}
+	steps, _ := Dig(job, "steps").([]any)
+	if len(steps) != 1 {
+		t.Fatalf("stg-proven has %d steps, want 1", len(steps))
+	}
+	run, _ := Dig(steps[0], "run").(string)
+	for _, piece := range []string{"statuses/$GITHUB_SHA", "state=success", "context=stg-proven"} {
+		if !strings.Contains(run, piece) {
+			t.Errorf("stg-proven step does not carry %q:\n%s", piece, run)
+		}
+	}
+	if Dig(steps[0], "env", "GH_TOKEN") != "${{ github.token }}" {
+		t.Errorf("stg-proven GH_TOKEN = %v, want the job's own token", Dig(steps[0], "env", "GH_TOKEN"))
+	}
+}
+
+const promotionCommit = "a0fe9a5e7187def8c303c57d4d68f4622738f1d9" // v2.1.0
+
+// A push to prd asks the platform to promote each service, after the whole
+// gate. The request names the service and nothing else: which image is
+// promoted, and whether the request is accepted, is the state repository's
+// decision. One variable turns the three requests on. The existing deploy
+// keeps running on the same push.
+func TestAPushToPrdAsksForThePromotionOfEachService(t *testing.T) {
+	ci := mustYAML(t, ".github/workflows/ci.yml")
+	wantIf := "${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'prd' && vars.PLATFORM_PROMOTE_PRD == 'true' }}"
+	wantUses := "c4u-tech/c4u-workflows-lib/.github/workflows/request-promotion.yml@" + promotionCommit
+	for comp := range platformComponents {
+		name := "promote-" + comp
+		job := Dig(ci, "jobs", name)
+		if job == nil {
+			t.Errorf("ci.yml has no %s job", name)
+			continue
+		}
+		if got := strs(t, Dig(job, "needs")); !reflect.DeepEqual(got, []string{"ci-ok"}) {
+			t.Errorf("%s needs %v, want [ci-ok]", name, got)
+		}
+		if got := Dig(job, "if"); got != wantIf {
+			t.Errorf("%s if = %v, want %s", name, got, wantIf)
+		}
+		if got := Dig(job, "permissions"); !reflect.DeepEqual(got, map[string]any{"contents": "read", "id-token": "write"}) {
+			t.Errorf("%s permissions %v, want contents read and id-token write", name, got)
+		}
+		if got := Dig(job, "uses"); got != wantUses {
+			t.Errorf("%s uses %v, want %s", name, got, wantUses)
+		}
+		// The whole set: no image, digest or environment can ride along.
+		wantWith := map[string]any{
+			"service":                      "telinhasegura-" + comp,
+			"state_repository":             "${{ vars.DEPLOY_STATE_REPOSITORY }}",
+			"deploy_request_app_client_id": "${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}",
+		}
+		if got := Dig(job, "with"); !reflect.DeepEqual(got, wantWith) {
+			t.Errorf("%s with = %v, want %v", name, got, wantWith)
+		}
+		if got := Dig(job, "secrets"); !reflect.DeepEqual(got, map[string]any{"deploy_request_app_private_key": "${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}"}) {
+			t.Errorf("%s secrets = %v, want only the deploy request key, by name", name, got)
+		}
+	}
+	deployIf, _ := Dig(ci, "jobs", "deploy", "if").(string)
+	if !strings.Contains(deployIf, "github.ref_name == 'prd'") {
+		t.Errorf("deploy if = %q, want it to still run on prd", deployIf)
+	}
+}

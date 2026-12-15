@@ -134,8 +134,6 @@ Privileged MFA:
 
 Health:
 
-- `GET /livez`: the process answers, with no I/O, and reports the build
-  (`{"version":"<sha>"}`, `dev` in a local build).
 - `GET /v1/version`: the running version, `{"version":"<sha>"}`: the
   `service.version` in `OTEL_RESOURCE_ATTRIBUTES` when the environment sets
   one, else the build value, else `dev`. Public, on the per-IP budget.
@@ -176,8 +174,8 @@ API needs a direct connection to Postgres, not a transaction-mode pooler.
 ## Container image
 
 `backend/Dockerfile` builds `api` (the entrypoint) and `admin` into a
-distroless, non-root image; `VERSION` sets what `/livez`
-and `/v1/version` report. From the repository root:
+distroless, non-root image; `VERSION` sets what `/v1/version`
+reports. From the repository root:
 
 ```bash
 docker build --build-arg VERSION=$(git rev-parse HEAD) -t telinhasegura-api backend

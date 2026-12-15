@@ -54,16 +54,16 @@ func TestHealthcheckPassesOnAnEmptyOK(t *testing.T) {
 	}
 }
 
-func TestHealthcheckDoesNotProbeLivez(t *testing.T) {
-	onlyLivez := probed(t, ":PORT", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/livez" {
+func TestHealthcheckProbesOnlyHealthz(t *testing.T) {
+	onlyVersion := probed(t, ":PORT", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/version" {
 			http.NotFound(w, r)
 			return
 		}
 		_, _ = w.Write([]byte(`{"version":"dev"}`))
 	})
-	if err := healthcheck(context.Background(), onlyLivez); err == nil {
-		t.Fatal("a server that answers only /livez passed the healthcheck")
+	if err := healthcheck(context.Background(), onlyVersion); err == nil {
+		t.Fatal("a server that answers only /v1/version passed the healthcheck")
 	}
 }
 
