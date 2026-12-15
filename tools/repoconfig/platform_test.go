@@ -232,6 +232,11 @@ func TestStagingMarksTheCommitProven(t *testing.T) {
 			t.Errorf("stg-proven if = %q, want it to hold %s", cond, piece)
 		}
 	}
+	// The platform jobs succeed without deploying while the staging deploy is
+	// switched off, so the mark also waits for the switch: no deploy, no proof.
+	if piece := "vars.PLATFORM_DEPLOY_STG == 'true'"; !strings.Contains(cond, piece) {
+		t.Errorf("stg-proven if = %q, want it to hold %s: a commit staging never ran is not proven", cond, piece)
+	}
 	if strings.Contains(cond, "||") {
 		t.Errorf("stg-proven if = %q, want every condition joined by &&", cond)
 	}
