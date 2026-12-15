@@ -181,7 +181,7 @@ jobs:
 
   # Developer Certificate of Origin: every commit a PR brings that is on
   # none of the environment branches must be signed off by its author.
-  # Promotions and back-merges bring nothing new, so they pass.
+  # A promotion brings nothing new, so it passes.
   dco:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -350,6 +350,62 @@ jobs:
       env: stg
       state_repository: ${{ vars.DEPLOY_STATE_REPOSITORY }}
       deploy: ${{ vars.PLATFORM_DEPLOY_STG == 'true' }}
+      deploy_request_app_client_id: ${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}
+    secrets:
+      deploy_request_app_private_key: ${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}
+
+  # A push to prd asks the platform to promote each service: the request
+  # names the service and this commit, never an image. The state repository
+  # refuses a service whose staging runs another commit, and prepares the
+  # promotion for a person to merge there. Off until the variable holds the
+  # exact word. The deploy job above keeps running on the same push.
+  promote-api:
+    needs: [ci-ok]
+    if: ${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'prd' && vars.PLATFORM_PROMOTE_PRD == 'true' }}
+    permissions:
+      contents: read
+      # The called workflow learns its own commit from the job's identity
+      # token, to fetch its script.
+      id-token: write
+    # v2.1.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/request-promotion.yml@a0fe9a5e7187def8c303c57d4d68f4622738f1d9
+    with:
+      service: telinhasegura-api
+      state_repository: ${{ vars.DEPLOY_STATE_REPOSITORY }}
+      deploy_request_app_client_id: ${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}
+    secrets:
+      deploy_request_app_private_key: ${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}
+
+  promote-web:
+    needs: [ci-ok]
+    if: ${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'prd' && vars.PLATFORM_PROMOTE_PRD == 'true' }}
+    permissions:
+      contents: read
+      # The called workflow learns its own commit from the job's identity
+      # token, to fetch its script.
+      id-token: write
+    # v2.1.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/request-promotion.yml@a0fe9a5e7187def8c303c57d4d68f4622738f1d9
+    with:
+      service: telinhasegura-web
+      state_repository: ${{ vars.DEPLOY_STATE_REPOSITORY }}
+      deploy_request_app_client_id: ${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}
+    secrets:
+      deploy_request_app_private_key: ${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}
+
+  promote-site:
+    needs: [ci-ok]
+    if: ${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'prd' && vars.PLATFORM_PROMOTE_PRD == 'true' }}
+    permissions:
+      contents: read
+      # The called workflow learns its own commit from the job's identity
+      # token, to fetch its script.
+      id-token: write
+    # v2.1.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/request-promotion.yml@a0fe9a5e7187def8c303c57d4d68f4622738f1d9
+    with:
+      service: telinhasegura-site
+      state_repository: ${{ vars.DEPLOY_STATE_REPOSITORY }}
       deploy_request_app_client_id: ${{ vars.DEPLOY_REQUEST_APP_CLIENT_ID }}
     secrets:
       deploy_request_app_private_key: ${{ secrets.DEPLOY_REQUEST_APP_PRIVATE_KEY }}

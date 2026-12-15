@@ -29,6 +29,12 @@ func branchRules(methods ...string) string {
 		`{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ci-ok"}]}}]`
 }
 
+// prdRules is what prd carries: no pull request, and both checks required.
+func prdRules() string {
+	return `[{"type":"deletion","parameters":null},{"type":"non_fast_forward","parameters":null},` +
+		`{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ci-ok"},{"context":"stg-proven"}]}}]`
+}
+
 func settingsEnv(repo string, rules map[string]string) map[string]string {
 	env := map[string]string{"FAKE_REPO": repo}
 	for b, r := range rules {
@@ -41,7 +47,7 @@ func enforced() map[string]string {
 	return map[string]string{
 		"dev": branchRules("merge", "squash"),
 		"stg": branchRules("merge"),
-		"prd": branchRules("merge"),
+		"prd": prdRules(),
 	}
 }
 
@@ -95,18 +101,25 @@ func TestCheckRepoSettingsReportsAMissingRuleset(t *testing.T) {
 }
 
 func TestCheckRepoSettingsReportsAWeakerRuleset(t *testing.T) {
-	cases := map[string]string{
-		"squash allowed on prd": branchRules("merge", "squash"),
-		"ci-ok not required":    strings.Replace(branchRules("merge"), "ci-ok", "build", 1),
-		"force push allowed":    strings.Replace(branchRules("merge"), `{"type":"non_fast_forward","parameters":null},`, "", 1),
+	cases := map[string]map[string]string{
+		"squash allowed on stg":             {"stg": branchRules("merge", "squash")},
+		"ci-ok not required on stg":         {"stg": strings.Replace(branchRules("merge"), "ci-ok", "build", 1)},
+		"no pull request on stg":            {"stg": prdRules()},
+		"ci-ok not required on prd":         {"prd": strings.Replace(prdRules(), "ci-ok", "build", 1)},
+		"stg-proven not required on prd":    {"prd": strings.Replace(prdRules(), `,{"context":"stg-proven"}`, "", 1)},
+		"force push allowed on prd":         {"prd": strings.Replace(prdRules(), `{"type":"non_fast_forward","parameters":null},`, "", 1)},
+		"a pull request still asked on prd": {"prd": branchRules("merge")},
 	}
-	for name, prd := range cases {
+	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
 			rules := enforced()
-			rules["prd"] = prd
+			var branch string
+			for b, r := range change {
+				branch, rules[b] = b, r
+			}
 			out, _, err := checkSettings(t, settingsEnv(goodRepo, rules))
-			if err == nil || !strings.Contains(out, "GAP   prd") {
-				t.Errorf("%s: no gap on prd (err %v):\n%s", name, err, out)
+			if err == nil || !strings.Contains(out, "GAP   "+branch) {
+				t.Errorf("%s: no gap on %s (err %v):\n%s", name, branch, err, out)
 			}
 		})
 	}

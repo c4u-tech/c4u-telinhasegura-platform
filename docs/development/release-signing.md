@@ -52,9 +52,11 @@ Lost upload key: Play Console, "Request upload key reset".
 
 ## Store releases
 
-Release-please cuts an app version on `prd` (tag `app-vX.Y.Z`), which triggers
-the `store` workflow. The `store` workflow can also be dispatched manually from
-`prd` with an existing `app-vX.Y.Z` tag.
+Release-please cuts an app version on `dev` (tag `app-vX.Y.Z`), when its
+release pull request is merged there. The version reaches the stores when its
+commit reaches `prd`: a push to `prd` that brings an app release tag triggers
+the `store` workflow with that tag. The `store` workflow can also be dispatched
+manually from `prd` with an existing `app-vX.Y.Z` tag.
 
 The `store` workflow builds the commit the tag names, only if that commit is on
 `prd`. It uploads the same build number to Play internal testing and TestFlight,
@@ -81,8 +83,8 @@ listing is left as it is.
 
 `make check` requires a note for every locale, within the store's limit. On
 the app release PR, CI also requires every note to have changed since the
-previous `app-v*` tag. If that check fails, merge the new notes into `dev` and
-promote them; release-please then updates the release PR.
+previous `app-v*` tag. If that check fails, merge the new notes into `dev`;
+release-please then updates the release PR.
 
 The `rollout` workflow moves the Play rollout from `prd` with approval from the
 `store-production` environment. It can move the rollout to 50% of users, 100% of
