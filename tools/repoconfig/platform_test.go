@@ -13,6 +13,10 @@ var platformComponents = map[string]string{"api": "backend", "web": "app", "site
 
 const platformLib = `^c4u-tech/c4u-workflows-lib/\.github/workflows/%s\.yml@[0-9a-f]{40}$`
 
+// From this version on, a deploy request carries the calling job's identity
+// token, which the state repository checks to learn where the request came from.
+const pipelineCommit = "6250e1356192a2257d2db508aa9436d08c1e291e" // v3.0.0
+
 // Staging runs on a platform that builds, checks and publishes each image
 // itself and then deploys it, through a reusable workflow. A push to stg
 // calls it once per service, after the whole gate; nothing else does. One
@@ -50,6 +54,9 @@ func TestStagingGoesThroughThePlatformPipeline(t *testing.T) {
 		uses, _ := Dig(job, "uses").(string)
 		if !buildPin.MatchString(uses) {
 			t.Errorf("%s uses %q, want the build workflow pinned by commit SHA", name, uses)
+		}
+		if !strings.HasSuffix(uses, "@"+pipelineCommit) {
+			t.Errorf("%s uses %q, want the version whose deploy request proves its origin (%s)", name, uses, pipelineCommit)
 		}
 		for k, want := range map[string]string{
 			"context": ctx,
@@ -231,6 +238,11 @@ func TestStagingMarksTheCommitProven(t *testing.T) {
 		if !strings.Contains(cond, piece) {
 			t.Errorf("stg-proven if = %q, want it to hold %s", cond, piece)
 		}
+	}
+	// The platform jobs succeed without deploying while the staging deploy is
+	// switched off, so the mark also waits for the switch: no deploy, no proof.
+	if piece := "vars.PLATFORM_DEPLOY_STG == 'true'"; !strings.Contains(cond, piece) {
+		t.Errorf("stg-proven if = %q, want it to hold %s: a commit staging never ran is not proven", cond, piece)
 	}
 	if strings.Contains(cond, "||") {
 		t.Errorf("stg-proven if = %q, want every condition joined by &&", cond)
