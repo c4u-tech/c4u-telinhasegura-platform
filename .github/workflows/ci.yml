@@ -285,8 +285,8 @@ jobs:
       id-token: write
       # The reuse of an image rests on the provenance it signs.
       attestations: write
-    # v2.0.0
-    uses: c4u-tech/c4u-workflows-lib/.github/workflows/build-image.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
+    # v3.0.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/build-image.yml@6250e1356192a2257d2db508aa9436d08c1e291e
     with:
       context: backend
       image: ghcr.io/c4u-tech/telinhasegura-api
@@ -312,8 +312,8 @@ jobs:
       id-token: write
       # The reuse of an image rests on the provenance it signs.
       attestations: write
-    # v2.0.0
-    uses: c4u-tech/c4u-workflows-lib/.github/workflows/build-image.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
+    # v3.0.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/build-image.yml@6250e1356192a2257d2db508aa9436d08c1e291e
     with:
       context: app
       image: ghcr.io/c4u-tech/telinhasegura-web
@@ -339,8 +339,8 @@ jobs:
       id-token: write
       # The reuse of an image rests on the provenance it signs.
       attestations: write
-    # v2.0.0
-    uses: c4u-tech/c4u-workflows-lib/.github/workflows/build-image.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
+    # v3.0.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/build-image.yml@6250e1356192a2257d2db508aa9436d08c1e291e
     with:
       context: site
       image: ghcr.io/c4u-tech/telinhasegura-site
@@ -423,8 +423,8 @@ jobs:
       # The called workflow learns its own commit from the job's identity
       # token, to fetch its script.
       id-token: write
-    # v2.0.0
-    uses: c4u-tech/c4u-workflows-lib/.github/workflows/check-observability.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
+    # v3.0.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/check-observability.yml@6250e1356192a2257d2db508aa9436d08c1e291e
     with:
       image: ghcr.io/c4u-tech/telinhasegura-api@${{ needs.platform-api.outputs.digest }}
       service: telinhasegura-api
@@ -447,8 +447,8 @@ jobs:
       # The called workflow learns its own commit from the job's identity
       # token, to fetch its script.
       id-token: write
-    # v2.0.0
-    uses: c4u-tech/c4u-workflows-lib/.github/workflows/check-observability.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
+    # v3.0.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/check-observability.yml@6250e1356192a2257d2db508aa9436d08c1e291e
     with:
       image: ghcr.io/c4u-tech/telinhasegura-web@${{ needs.platform-web.outputs.digest }}
       service: telinhasegura-web
@@ -469,8 +469,8 @@ jobs:
       # The called workflow learns its own commit from the job's identity
       # token, to fetch its script.
       id-token: write
-    # v2.0.0
-    uses: c4u-tech/c4u-workflows-lib/.github/workflows/check-observability.yml@f740f5f467dd696623f6354fcfb8a25ee86b1c2d
+    # v3.0.0
+    uses: c4u-tech/c4u-workflows-lib/.github/workflows/check-observability.yml@6250e1356192a2257d2db508aa9436d08c1e291e
     with:
       image: ghcr.io/c4u-tech/telinhasegura-site@${{ needs.platform-site.outputs.digest }}
       service: telinhasegura-site
