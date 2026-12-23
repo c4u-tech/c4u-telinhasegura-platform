@@ -1,7 +1,7 @@
 name: telinha_segura
 description: "Telinha Segura: vídeos escolhidos por quem cuida de crianças."
 publish_to: 'none'
-version: 0.7.1+11
+version: 0.8.0+12
 
 environment:
   sdk: ^3.13.5
