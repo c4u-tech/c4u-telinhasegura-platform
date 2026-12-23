@@ -1,8 +1,8 @@
 #!/bin/sh
 # The build-input digest of an image: a hash of the git index entries (mode, blob, path) of every
 # tracked file under the build context, minus what the context's
-# .dockerignore excludes. Equal digests mean equal build inputs, so the
-# pipeline reuses the image instead of rebuilding it. The .dockerignore is
+# .dockerignore excludes. Equal digests mean equal build inputs, so a pull
+# request does not rebuild the image. The .dockerignore is
 # the one list of exclusions: Docker reads it for the build, this script
 # for the name.
 # Given a revision, it hashes the files of that commit instead, with that

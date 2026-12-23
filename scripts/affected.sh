@@ -2,7 +2,7 @@
 # What a change affects: the Go modules, Dart packages, Ruby tooling and
 # images that a pull request has to check, printed as GitHub step outputs:
 #   go=<module dirs>  dart=<package dirs>  ruby=true|false
-#   images=<some of: api web site backup>  full=true|false
+#   images=<some of: api web site>  full=true|false
 # Module dirs carry a trailing slash, as the Makefile lists them, so CI can
 # pass them straight to its targets.
 #
@@ -12,8 +12,7 @@
 # every part depends on (workflows, scripts, root build files) and files
 # no rule knows mean everything, so nothing a change can break goes
 # unchecked; docs mean nothing. An image is affected when its build-input
-# digest differs between the two commits; the backup image is smoke-tested
-# against the API image, so it follows the API.
+# digest differs between the two commits.
 # --all prints everything, for pushes that run the whole gate.
 # usage: scripts/affected.sh <base> <head> | scripts/affected.sh --all
 set -eu
@@ -89,7 +88,6 @@ go tools/brandcheck/" ;;
       site/*) hits="$hits
 go tools/sitecheck/"; continue ;;
       app/fastlane/* | app/Gemfile* | app/.ruby-version) ruby=true; continue ;;
-      deploy/backup/*) continue ;;
       # The site's legal pages show this version, so the site check reads it.
       backend/internal/identity/terms.go) hits="$hits
 go tools/sitecheck/" ;;
@@ -113,17 +111,17 @@ fi
 if [ "$full" = true ]; then
   hits="$(modules "$head")"
   ruby=true
-  images="api web site backup"
+  images="api web site"
 else
   images=""
-  for pair in api:backend web:app site:site backup:deploy/backup; do
+  for pair in api:backend web:app site:site; do
     name="${pair%%:*}"
     ctx="${pair#*:}"
     a=none
     b=none
     if [ "$(git cat-file -t "$mb:$ctx" 2>/dev/null)" = tree ]; then a="$(sh "$here/image-digest.sh" "$ctx" "$mb")"; fi
     if [ "$(git cat-file -t "$head:$ctx" 2>/dev/null)" = tree ]; then b="$(sh "$here/image-digest.sh" "$ctx" "$head")"; fi
-    if [ "$a" != "$b" ] || { [ "$name" = backup ] && [ "${images%%[ ]*}" = api ]; }; then
+    if [ "$a" != "$b" ]; then
       images="${images:+$images }$name"
     fi
   done
