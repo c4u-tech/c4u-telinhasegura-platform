@@ -1,7 +1,9 @@
 package repoconfig
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -79,6 +81,50 @@ func TestCIOKAggregatesEveryJob(t *testing.T) {
 	}
 }
 
+// The jobs a push does not run, images among them, are skipped, and the
+// required check passes; a failed or cancelled job of any kind fails it.
+func TestCIOKAcceptsSkippedJobsAndRefusesFailedOnes(t *testing.T) {
+	ci := mustYAML(t, ".github/workflows/ci.yml")
+	runs := runSteps(t, Dig(ci, "jobs", "ci-ok"))
+	if len(runs) != 1 {
+		t.Fatalf("ci-ok has %d run steps, want 1", len(runs))
+	}
+	if got := Dig(runs[0], "env", "RESULTS"); got != "${{ toJSON(needs) }}" {
+		t.Fatalf("ci-ok env.RESULTS = %v, want every needed job's result", got)
+	}
+	for _, tc := range []struct {
+		name    string
+		results map[string]string
+		pass    bool
+	}{
+		{"pull request", nil, true},
+		{"push", map[string]string{"images": "skipped", "pr-title": "skipped", "dco": "skipped", "fastlane": "skipped"}, true},
+		{"images failed", map[string]string{"images": "failure"}, false},
+		{"images cancelled", map[string]string{"images": "cancelled"}, false},
+		{"check failed, images skipped", map[string]string{"check": "failure", "images": "skipped"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			needs := map[string]any{}
+			for _, job := range strs(t, Dig(ci, "jobs", "ci-ok", "needs")) {
+				result := "success"
+				if r, ok := tc.results[job]; ok {
+					result = r
+				}
+				needs[job] = map[string]any{"result": result, "outputs": map[string]any{}}
+			}
+			results, err := json.MarshalIndent(needs, "", "  ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", "-e", "-c", runs[0]["run"].(string))
+			cmd.Env = append(os.Environ(), "RESULTS="+string(results))
+			if out, err := cmd.CombinedOutput(); (err == nil) != tc.pass {
+				t.Errorf("ci-ok passes = %v, want %v:\n%s", err == nil, tc.pass, out)
+			}
+		})
+	}
+}
+
 var pinned = regexp.MustCompile(`^[^@\s]+@[0-9a-f]{40}$`)
 
 // actionPinned reports whether a `uses:` value is acceptable: local
@@ -138,18 +184,18 @@ func TestImagesJobBuildsEveryComponent(t *testing.T) {
 		t.Error("the old image job is still there; images replaces it")
 	}
 	got := strs(t, Dig(ci, "jobs", "images", "strategy", "matrix", "component"))
-	if !reflect.DeepEqual(got, []string{"api", "web", "site", "backup"}) {
-		t.Errorf("images matrix %v, want [api web site backup]", got)
+	if !reflect.DeepEqual(got, []string{"api", "web", "site"}) {
+		t.Errorf("images matrix %v, want [api web site]", got)
 	}
 	if ff, _ := Dig(ci, "jobs", "images", "strategy", "fail-fast").(bool); ff {
 		t.Error("images fail-fast is on; one component's failure must not hide another's")
 	}
-	if got := Dig(ci, "jobs", "images", "if"); got != "github.event_name == 'pull_request' || github.ref_name == 'stg' || github.ref_name == 'prd'" {
-		t.Errorf("images if = %v", got)
+	if got := Dig(ci, "jobs", "images", "if"); got != "github.event_name == 'pull_request'" {
+		t.Errorf("images if = %v, want only pull requests", got)
 	}
 }
 
-// No image of a red commit reaches GHCR, so images wait for check.
+// A commit that fails the gate spends no time building images.
 func TestImagesWaitForTheCheck(t *testing.T) {
 	ci := mustYAML(t, ".github/workflows/ci.yml")
 	if got := strs(t, Dig(ci, "jobs", "images", "needs")); !reflect.DeepEqual(got, []string{"affected", "check"}) {
@@ -157,40 +203,36 @@ func TestImagesWaitForTheCheck(t *testing.T) {
 	}
 }
 
-// Pushes only from stg and prd, after a reuse check.
-func TestImagesPushOnlyFromEnvironmentBranches(t *testing.T) {
+// The images job proves the images build and run, and publishes nothing: it
+// builds, smoke-tests, never signs in to a registry and holds no permission
+// to write to one.
+func TestImagesBuildAndSmokeTestWithoutPublishing(t *testing.T) {
 	ci := mustYAML(t, ".github/workflows/ci.yml")
-	if got := Dig(ci, "jobs", "images", "env", "PUSH"); got != "${{ github.event_name == 'push' && (github.ref_name == 'stg' || github.ref_name == 'prd') }}" {
-		t.Errorf("images env.PUSH = %v", got)
+	job := Dig(ci, "jobs", "images")
+	if got := Dig(job, "permissions"); !reflect.DeepEqual(got, map[string]any{"contents": "read"}) {
+		t.Errorf("images permissions %v, want only contents read", got)
 	}
-	steps, _ := Dig(ci, "jobs", "images", "steps").([]any)
-	var pushes, logins int
+	steps, _ := Dig(job, "steps").([]any)
 	for _, s := range steps {
-		run, _ := Dig(s, "run").(string)
-		uses, _ := Dig(s, "uses").(string)
-		cond, _ := Dig(s, "if").(string)
-		if strings.Contains(run, "publish-image.sh push") || strings.HasPrefix(uses, "docker/login-action@") {
-			if !strings.Contains(cond, "env.PUSH == 'true'") {
-				t.Errorf("step %v runs without env.PUSH == 'true' (if: %q)", Dig(s, "name"), cond)
-			}
-			if strings.Contains(run, "push") {
-				pushes++
-			} else {
-				logins++
-			}
+		if uses, _ := Dig(s, "uses").(string); uses != "" && !strings.HasPrefix(uses, "actions/checkout@") {
+			t.Errorf("images uses %s, want only the checkout", uses)
 		}
 	}
-	if pushes != 1 || logins != 1 {
-		t.Errorf("%d push steps and %d logins, want one each", pushes, logins)
+	var runs []string
+	for _, s := range runSteps(t, job) {
+		runs = append(runs, s["run"].(string))
+	}
+	want := []string{
+		`sh scripts/publish-image.sh build "$COMPONENT" "$REVISION"`,
+		`sh scripts/smoke.sh "$COMPONENT" "telinhasegura-$COMPONENT:smoke" "$REVISION"`,
+	}
+	if !reflect.DeepEqual(runs, want) {
+		t.Errorf("images runs %q, want %q", runs, want)
 	}
 }
 
-// Only the job that pushes may write packages.
-func TestOnlyTheImagesJobWritesPackages(t *testing.T) {
-	ci := mustYAML(t, ".github/workflows/ci.yml")
-	if got := Dig(ci, "jobs", "deploy", "permissions"); !reflect.DeepEqual(got, map[string]any{"contents": "read", "packages": "write"}) {
-		t.Errorf("ci.yml deploy permissions %v, want contents read and packages write", got)
-	}
+// Only the jobs that publish the images staging runs may write packages.
+func TestOnlyThePlatformJobsWritePackages(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join(Root(), ".github", "workflows", "*.yml"))
 	for _, f := range files {
 		rel, _ := filepath.Rel(Root(), f)
@@ -200,11 +242,7 @@ func TestOnlyTheImagesJobWritesPackages(t *testing.T) {
 		}
 		jobs, _ := Dig(wf, "jobs").(map[string]any)
 		for name, job := range jobs {
-			// The images job publishes; the deploy job, and ci.yml's job
-			// that calls it, move the tag naming what an environment runs;
-			// the platform-* jobs publish the image staging runs.
-			writer := (rel == ".github/workflows/ci.yml" && (name == "images" || name == "deploy" || name == "platform-api" || name == "platform-web" || name == "platform-site")) ||
-				(rel == ".github/workflows/deploy.yml" && name == "deploy")
+			writer := rel == ".github/workflows/ci.yml" && (name == "platform-api" || name == "platform-web" || name == "platform-site")
 			if Dig(job, "permissions", "packages") == "write" && !writer {
 				t.Errorf("%s job %s may write packages", rel, name)
 			}
