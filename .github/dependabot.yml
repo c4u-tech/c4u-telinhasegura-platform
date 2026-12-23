@@ -31,18 +31,6 @@ updates:
       interval: weekly
     commit-message:
       prefix: chore
-  # The backup image carries the client tools of the Postgres major that
-  # production runs: a newer major is a decision, not an update.
-  - package-ecosystem: docker
-    directory: /deploy/backup
-    target-branch: dev
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: chore
-    ignore:
-      - dependency-name: postgres
-        update-types: ["version-update:semver-major"]
   # The Postgres the observability check starts, pinned by digest in a compose
   # file, which only this ecosystem reads. A new major is a decision.
   - package-ecosystem: docker-compose

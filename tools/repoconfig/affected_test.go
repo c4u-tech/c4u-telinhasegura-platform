@@ -10,7 +10,7 @@ import (
 )
 
 // affectedRepo is a repository shaped like this one: the Go modules, the
-// app package with its fastlane tooling, the four image contexts, docs and
+// app package with its fastlane tooling, the three image contexts, docs and
 // the shared files, committed on dev. It is left on a branch pr off dev.
 func affectedRepo(t *testing.T) string {
 	t.Helper()
@@ -40,7 +40,6 @@ func affectedRepo(t *testing.T) string {
 		"app/Dockerfile":                     "FROM scratch\n",
 		"site/public/index.html":             "<p>hi</p>\n",
 		"site/Dockerfile":                    "FROM scratch\n",
-		"deploy/backup/Dockerfile":           "FROM scratch\n",
 		"docs/x.md":                          "# x\n",
 		"Makefile":                           "check:\n",
 		"scripts/s.sh":                       "#!/bin/sh\n",
@@ -113,7 +112,7 @@ func TestAffectedSiteOnly(t *testing.T) {
 func TestAffectedTermsVersionAlsoChecksTheSite(t *testing.T) {
 	dir := affectedRepo(t)
 	change(t, dir, "backend/internal/identity/terms.go")
-	wantAffected(t, affectedBetweenDevAndHead(t, dir), "backend/ tools/repoconfig/ tools/sitecheck/", "", "false", "api backup", "false")
+	wantAffected(t, affectedBetweenDevAndHead(t, dir), "backend/ tools/repoconfig/ tools/sitecheck/", "", "false", "api", "false")
 }
 
 // The brand copies the app and the site ship must stay equal to the brand
@@ -133,11 +132,10 @@ func TestAffectedBrandCopiesAlsoCheckTheBrand(t *testing.T) {
 	}
 }
 
-// The backup image's smoke test runs against the API image.
-func TestAffectedBackendAlsoSmokesBackup(t *testing.T) {
+func TestAffectedBackendCode(t *testing.T) {
 	dir := affectedRepo(t)
 	change(t, dir, "backend/main.go")
-	wantAffected(t, affectedBetweenDevAndHead(t, dir), "backend/ tools/repoconfig/", "", "false", "api backup", "false")
+	wantAffected(t, affectedBetweenDevAndHead(t, dir), "backend/ tools/repoconfig/", "", "false", "api", "false")
 }
 
 func TestAffectedAppCode(t *testing.T) {
@@ -163,7 +161,7 @@ func TestAffectedSharedPathsMeanEverything(t *testing.T) {
 		t.Run(rel, func(t *testing.T) {
 			dir := affectedRepo(t)
 			change(t, dir, rel)
-			wantAffected(t, affectedBetweenDevAndHead(t, dir), everyGoModule, "app/", "true", "api web site backup", "true")
+			wantAffected(t, affectedBetweenDevAndHead(t, dir), everyGoModule, "app/", "true", "api web site", "true")
 		})
 	}
 }
@@ -190,7 +188,7 @@ func TestAffectedDeletedModuleMeansEverything(t *testing.T) {
 
 func TestAffectedAllFlag(t *testing.T) {
 	dir := affectedRepo(t)
-	wantAffected(t, mustAffected(t, dir, "--all"), everyGoModule, "app/", "true", "api web site backup", "true")
+	wantAffected(t, mustAffected(t, dir, "--all"), everyGoModule, "app/", "true", "api web site", "true")
 }
 
 func TestAffectedRefusesBadArgs(t *testing.T) {

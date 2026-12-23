@@ -1,6 +1,9 @@
 package repoconfig
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -49,6 +52,30 @@ func enforced() map[string]string {
 		"stg": branchRules("merge"),
 		"prd": prdRules(),
 	}
+}
+
+// runScript runs one of scripts/ with the fakes first on PATH, and returns
+// its output, and its errors followed by the calls the fakes logged.
+func runScript(t *testing.T, script string, fakes map[string]string, env map[string]string, args ...string) (string, string, error) {
+	t.Helper()
+	bin := t.TempDir()
+	tree(t, bin, fakes)
+	for name := range fakes {
+		if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := filepath.Join(bin, "log")
+	cmd := exec.Command("sh", append([]string{filepath.Join(Root(), "scripts", script)}, args...)...)
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "FAKE_LOG="+log)
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	calls, _ := os.ReadFile(log)
+	return string(out), stderr.String() + string(calls), err
 }
 
 func checkSettings(t *testing.T, env map[string]string) (string, string, error) {
