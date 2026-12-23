@@ -8,19 +8,12 @@ import (
 	"testing"
 )
 
-// fakeDocker logs every call; `buildx imagetools inspect <ref>` succeeds
-// only for refs listed (space-separated) in $FAKE_IMAGES.
+// fakeDocker logs every call.
 const fakeDocker = `#!/bin/sh
 echo "docker $*" >> "$FAKE_LOG"
-if [ "$1 $2 $3" = "buildx imagetools inspect" ]; then
-  for r in $FAKE_IMAGES; do [ "$r" = "$4" ] && exit 0; done
-  echo "ERROR: $4: not found" >&2
-  exit 1
-fi
-exit 0
 `
 
-func runPublish(t *testing.T, env map[string]string, args ...string) (string, string, error) {
+func runPublish(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
 	bin := t.TempDir()
 	tree(t, bin, map[string]string{"docker": fakeDocker})
@@ -31,9 +24,6 @@ func runPublish(t *testing.T, env map[string]string, args ...string) (string, st
 	cmd := exec.Command("sh", append([]string{filepath.Join(Root(), "scripts", "publish-image.sh")}, args...)...)
 	cmd.Dir = Root()
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "FAKE_LOG="+log)
-	for k, v := range env {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -44,40 +34,10 @@ func runPublish(t *testing.T, env map[string]string, args ...string) (string, st
 	return strings.TrimSpace(string(out)), string(calls), nil
 }
 
-func siteDigest(t *testing.T) string {
-	t.Helper()
-	return mustDigest(t, Root(), "site")
-}
-
 const rev = "0123456789abcdef0123456789abcdef01234567"
 
-func TestPublishReusesAnImageWithTheSameInputs(t *testing.T) {
-	in := "ghcr.io/c4u-tech/telinhasegura-site:in-" + siteDigest(t)
-	out, calls, err := runPublish(t, map[string]string{"FAKE_IMAGES": in}, "reuse", "site", rev)
-	if err != nil || out != "reused" {
-		t.Fatalf("reuse: %q, %v\n%s", out, err, calls)
-	}
-	want := "docker buildx imagetools create --tag ghcr.io/c4u-tech/telinhasegura-site:" + rev + " " + in
-	if !strings.Contains(calls, want) {
-		t.Errorf("calls lack %q:\n%s", want, calls)
-	}
-	if strings.Contains(calls, "docker build ") {
-		t.Errorf("a reused image was rebuilt:\n%s", calls)
-	}
-}
-
-func TestPublishReportsAnAbsentImage(t *testing.T) {
-	out, calls, err := runPublish(t, nil, "reuse", "site", rev)
-	if err != nil || out != "absent" {
-		t.Fatalf("reuse: %q, %v\n%s", out, err, calls)
-	}
-	if strings.Contains(calls, "imagetools create") {
-		t.Errorf("tagged an image that does not exist:\n%s", calls)
-	}
-}
-
 func TestPublishBuildsWithTheRevisionAndNoSecret(t *testing.T) {
-	_, calls, err := runPublish(t, nil, "build", "site", rev)
+	_, calls, err := runPublish(t, "build", "site", rev)
 	if err != nil {
 		t.Fatalf("build: %v\n%s", err, calls)
 	}
@@ -93,28 +53,12 @@ func TestPublishBuildsWithTheRevisionAndNoSecret(t *testing.T) {
 	}
 }
 
-func TestPublishPushesBothTags(t *testing.T) {
-	_, calls, err := runPublish(t, map[string]string{"REGISTRY": "registry.test/org"}, "push", "site", rev)
-	if err != nil {
-		t.Fatalf("push: %v\n%s", err, calls)
-	}
-	in := "registry.test/org/telinhasegura-site:in-" + siteDigest(t)
-	for _, want := range []string{
-		"docker tag telinhasegura-site:smoke " + in,
-		"docker tag telinhasegura-site:smoke registry.test/org/telinhasegura-site:" + rev,
-		"docker push " + in,
-		"docker push registry.test/org/telinhasegura-site:" + rev,
-	} {
-		if !strings.Contains(calls, want) {
-			t.Errorf("calls lack %q:\n%s", want, calls)
-		}
-	}
-}
-
+// It only builds: reuse and push, like any other step or component, are
+// refused before Docker is called.
 func TestPublishRefusesBadArguments(t *testing.T) {
-	for _, args := range [][]string{{"build", "db", rev}, {"build", "site", "HEAD"}, {"deploy", "site", rev}, {"build", "site"}} {
-		if _, calls, err := runPublish(t, nil, args...); err == nil {
-			t.Errorf("%v succeeded:\n%s", args, calls)
+	for _, args := range [][]string{{"build", "db", rev}, {"build", "backup", rev}, {"reuse", "site", rev}, {"push", "site", rev}, {"build", "site", "HEAD"}, {"deploy", "site", rev}, {"build", "site"}} {
+		if _, calls, err := runPublish(t, args...); err == nil || strings.Contains(calls, "docker ") {
+			t.Errorf("%v: err %v, want a refusal before any docker call:\n%s", args, err, calls)
 		}
 	}
 }

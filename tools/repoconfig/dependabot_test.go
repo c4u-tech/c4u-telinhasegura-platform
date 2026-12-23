@@ -34,7 +34,7 @@ func TestDependabotCoversActionsAndEveryImage(t *testing.T) {
 	}
 	docker := dirs["docker"]
 	slices.Sort(docker)
-	if want := []string{"/app", "/backend", "/deploy/backup", "/site"}; !slices.Equal(docker, want) {
+	if want := []string{"/app", "/backend", "/site"}; !slices.Equal(docker, want) {
 		t.Errorf("docker directories = %v, want %v: one per Dockerfile", docker, want)
 	}
 	// The Postgres the observability check starts is a compose file's image,
@@ -47,13 +47,13 @@ func TestDependabotCoversActionsAndEveryImage(t *testing.T) {
 	}
 }
 
-// The backup image carries the client tools of the Postgres major that
-// production runs: a newer major is a decision, not an update.
-func TestDependabotLeavesTheBackupPostgresMajorAlone(t *testing.T) {
+// The Postgres of the observability check follows the major the environments
+// run: a newer major is a decision, not an update.
+func TestDependabotLeavesThePostgresMajorAlone(t *testing.T) {
 	cfg := mustYAML(t, ".github/dependabot.yml")
 	updates, _ := Dig(cfg, "updates").([]any)
 	for _, u := range updates {
-		if Dig(u, "package-ecosystem") != "docker" || Dig(u, "directory") != "/deploy/backup" {
+		if Dig(u, "package-ecosystem") != "docker-compose" || Dig(u, "directory") != "/deploy/check" {
 			continue
 		}
 		ignores, _ := Dig(u, "ignore").([]any)
@@ -62,7 +62,7 @@ func TestDependabotLeavesTheBackupPostgresMajorAlone(t *testing.T) {
 				return
 			}
 		}
-		t.Fatalf("the backup image does not ignore Postgres major updates: %v", ignores)
+		t.Fatalf("the check's compose file does not ignore Postgres major updates: %v", ignores)
 	}
-	t.Fatal("no docker entry for /deploy/backup")
+	t.Fatal("no docker-compose entry for /deploy/check")
 }

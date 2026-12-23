@@ -38,8 +38,8 @@ func TestStagingGoesThroughThePlatformPipeline(t *testing.T) {
 		if got := strs(t, Dig(job, "needs")); !reflect.DeepEqual(got, []string{"ci-ok"}) {
 			t.Errorf("%s needs %v, want [ci-ok]", name, got)
 		}
-		// The same shape as the deploy job: ci-ok's own needs are skipped on a
-		// push, so success() would never let this job run.
+		// ci-ok's own needs are skipped on a push, so success() would never let
+		// this job run.
 		wantIf := "${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'stg' }}"
 		if got := Dig(job, "if"); got != wantIf {
 			t.Errorf("%s if = %v, want %s", name, got, wantIf)
@@ -61,8 +61,7 @@ func TestStagingGoesThroughThePlatformPipeline(t *testing.T) {
 		for k, want := range map[string]string{
 			"context": ctx,
 			"image":   "ghcr.io/c4u-tech/telinhasegura-" + comp,
-			// Not the bare SHA: that tag is the one the images job publishes
-			// and the production deploy resolves.
+			// The tag names the environment the image was built for.
 			"tag":                          "stg-${{ github.sha }}",
 			"reuse_paths":                  ctx,
 			"service":                      "telinhasegura-" + comp,
@@ -167,12 +166,10 @@ func TestEveryPlatformImageIsCheckedForObservability(t *testing.T) {
 			t.Errorf("%s request_path = %v, want /", name, got)
 		}
 	}
-	// The staging deploy and the gate never wait for the checks.
-	for _, other := range []string{"deploy", "ci-ok"} {
-		for _, n := range strs(t, Dig(ci, "jobs", other, "needs")) {
-			if strings.HasPrefix(n, "observability-") {
-				t.Errorf("%s waits for %s", other, n)
-			}
+	// The gate never waits for the checks.
+	for _, n := range strs(t, Dig(ci, "jobs", "ci-ok", "needs")) {
+		if strings.HasPrefix(n, "observability-") {
+			t.Errorf("ci-ok waits for %s", n)
 		}
 	}
 }
@@ -194,7 +191,7 @@ func TestObservabilityCheckComposeStartsPinnedPostgres(t *testing.T) {
 // secrets, so it is pinned like any action. A local one (./) is this
 // repository at the same commit.
 func TestEveryCalledWorkflowIsPinnedBySHA(t *testing.T) {
-	for _, rel := range []string{".github/workflows/ci.yml", ".github/workflows/deploy.yml", ".github/workflows/release.yml", ".github/workflows/rollout.yml", ".github/workflows/store.yml", ".github/workflows/store-metadata.yml"} {
+	for _, rel := range []string{".github/workflows/ci.yml", ".github/workflows/release.yml", ".github/workflows/rollout.yml", ".github/workflows/store.yml", ".github/workflows/store-metadata.yml"} {
 		jobs, _ := Dig(mustYAML(t, rel), "jobs").(map[string]any)
 		for name, job := range jobs {
 			uses, ok := Dig(job, "uses").(string)
@@ -273,8 +270,7 @@ const promotionCommit = "a0fe9a5e7187def8c303c57d4d68f4622738f1d9" // v2.1.0
 // A push to prd asks the platform to promote each service, after the whole
 // gate. The request names the service and nothing else: which image is
 // promoted, and whether the request is accepted, is the state repository's
-// decision. One variable turns the three requests on. The existing deploy
-// keeps running on the same push.
+// decision. One variable turns the three requests on.
 func TestAPushToPrdAsksForThePromotionOfEachService(t *testing.T) {
 	ci := mustYAML(t, ".github/workflows/ci.yml")
 	wantIf := "${{ !cancelled() && needs.ci-ok.result == 'success' && github.event_name == 'push' && github.ref_name == 'prd' && vars.PLATFORM_PROMOTE_PRD == 'true' }}"
@@ -311,8 +307,53 @@ func TestAPushToPrdAsksForThePromotionOfEachService(t *testing.T) {
 			t.Errorf("%s secrets = %v, want only the deploy request key, by name", name, got)
 		}
 	}
-	deployIf, _ := Dig(ci, "jobs", "deploy", "if").(string)
-	if !strings.Contains(deployIf, "github.ref_name == 'prd'") {
-		t.Errorf("deploy if = %q, want it to still run on prd", deployIf)
+}
+
+// Beyond the gate and the promotion requests, a push to prd runs nothing:
+// no job builds, publishes or deploys. A new job in ci.yml has to say here
+// what it does on that push.
+func TestAPushToPrdOnlyRunsTheGateAndAsksForThePromotion(t *testing.T) {
+	ci := mustYAML(t, ".github/workflows/ci.yml")
+	const (
+		gate      = "gate"      // runs on prd and changes nothing
+		prOnly    = "pr"        // runs on pull requests only
+		stgOnly   = "stg"       // runs on a push to stg only
+		afterStg  = "after stg" // needs a job that runs on stg only
+		promotion = "promotion" // asks the platform to promote
+	)
+	want := map[string]string{
+		"affected": gate, "check": gate, "fastlane": gate, "ci-ok": gate,
+		"pr-title": prOnly, "dco": prOnly, "images": prOnly,
+		"platform-api": stgOnly, "platform-web": stgOnly, "platform-site": stgOnly, "stg-proven": stgOnly,
+		"observability-api": afterStg, "observability-web": afterStg, "observability-site": afterStg,
+		"promote-api": promotion, "promote-web": promotion, "promote-site": promotion,
+	}
+	jobs, _ := Dig(ci, "jobs").(map[string]any)
+	for name, job := range jobs {
+		cond, _ := Dig(job, "if").(string)
+		ok := false
+		switch want[name] {
+		case gate:
+			ok = Dig(job, "uses") == nil && Dig(job, "permissions") == nil
+		case prOnly:
+			ok = cond == "github.event_name == 'pull_request'"
+		case stgOnly:
+			ok = strings.Contains(cond, "&& github.ref_name == 'stg'") && !strings.Contains(cond, "||")
+		case afterStg:
+			ok = strings.Contains(cond, "needs.platform-"+strings.TrimPrefix(name, "observability-")+".result == 'success'") && !strings.Contains(cond, "||")
+		case promotion:
+			ok = strings.Contains(cond, "&& github.ref_name == 'prd'")
+		default:
+			t.Errorf("ci.yml has an unexpected job %s (if: %q)", name, cond)
+			continue
+		}
+		if !ok {
+			t.Errorf("job %s is not a %s job (if: %q)", name, want[name], cond)
+		}
+	}
+	for name := range want {
+		if jobs[name] == nil {
+			t.Errorf("ci.yml has no %s job", name)
+		}
 	}
 }

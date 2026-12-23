@@ -68,7 +68,7 @@ Preparing a machine and running the app on an emulator are covered in [docs/deve
 - `backend/` — the Go API and its admin command
 - `docs/development/` — from a fresh clone to the app running locally
 - `brand/` — brand assets: the mascot (Tevi), the wordmark and the lockups as SVGs, favicon and app icons, e-mail PNGs, brand tokens
-- `deploy/` — the backup image
+- `deploy/` — the services CI starts to check the API image
 - `site/` — the public site
 - `scripts/` — the scripts behind the `make` targets and CI
 - `tools/` — `repoconfig`: tests pinning the repository's configuration; `dco`: the sign-off check; `sitecheck`: tests pinning the public site
