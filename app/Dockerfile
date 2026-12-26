@@ -11,7 +11,7 @@
 # together with FLUTTER_SHA256, the checksum the Flutter release list
 # publishes for the Linux archive of that version.
 # debian:13-slim
-FROM --platform=linux/amd64 debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build
+FROM --platform=linux/amd64 debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS build
 ARG FLUTTER_VERSION=3.47.6
 ARG FLUTTER_SHA256=f1631b9c2c8b3529323db412b0d1beacf4a748f8783b0d7cf599a8fd5f461675
 RUN apt-get update \
